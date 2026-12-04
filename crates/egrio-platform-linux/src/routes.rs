@@ -340,7 +340,7 @@ fn rules(family: &str) -> Result<Vec<Value>, String> {
     json(OsCommand::new("ip", ["-j", "-N", family, "rule", "show"]))
 }
 pub(crate) fn table_routes(config: &LinuxTunConfig, family: &str) -> Result<Vec<Value>, String> {
-    json(OsCommand::new(
+    let command = OsCommand::new(
         "ip",
         [
             "-j",
@@ -351,7 +351,21 @@ pub(crate) fn table_routes(config: &LinuxTunConfig, family: &str) -> Result<Vec<
             "table",
             &config.routing_table.to_string(),
         ],
-    ))
+    );
+    // Under `NETLINK_GET_STRICT_CHK` (`net/ipv4/fib_frontend.c` `inet_dump_fib`
+    // and `net/ipv6/ip6_fib.c` `inet6_dump_fib`), dumping a non-default FIB
+    // table ID that has not yet been allocated in the network namespace fails
+    // with `-ENOENT` (`"FIB table does not exist"`), meaning zero routes exist.
+    match run(&command) {
+        Ok(text) => serde_json::from_str::<Vec<Value>>(&text)
+            .map_err(|e| format!("invalid {} JSON: {e}", command.program)),
+        Err(error) if is_unallocated_fib_table_error(&error) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_unallocated_fib_table_error(error: &str) -> bool {
+    error.contains("FIB table does not exist")
 }
 pub(crate) fn priority_rules(config: &LinuxTunConfig, family: &str) -> Result<Vec<Value>, String> {
     Ok(rules(family)?
@@ -676,5 +690,16 @@ mod tests {
             "203.0.113.7".parse::<IpPrefix>().unwrap(),
             "203.0.113.7/32".parse::<IpPrefix>().unwrap()
         );
+        // Linux 6.13+/7.0 strict netlink dump (`inet_dump_fib` / `inet6_dump_fib`)
+        // reports `-ENOENT` when table 20220 has never been allocated since boot.
+        assert!(is_unallocated_fib_table_error(
+            "ip [\"-j\", \"-N\", \"-4\", \"route\", \"show\", \"table\", \"20220\"]: Error: ipv4: FIB table does not exist.\nDump terminated"
+        ));
+        assert!(is_unallocated_fib_table_error(
+            "ip [\"-j\", \"-N\", \"-6\", \"route\", \"show\", \"table\", \"20220\"]: Error: ipv6: FIB table does not exist.\nDump terminated"
+        ));
+        assert!(!is_unallocated_fib_table_error(
+            "ip [\"-j\", \"-N\", \"-4\", \"route\", \"show\", \"table\", \"20220\"]: RTNETLINK answers: Operation not permitted"
+        ));
     }
 }
