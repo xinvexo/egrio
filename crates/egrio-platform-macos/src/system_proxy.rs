@@ -211,6 +211,8 @@ fn snapshot_macos_settings(services: &[String]) -> Result<SystemProxySnapshot, S
 mod sc_reader {
     use std::collections::HashMap;
     use std::ffi::c_void;
+    use std::path::Path;
+    use std::sync::OnceLock;
 
     use core_foundation::array::CFArray;
     use core_foundation::base::{CFRelease, CFType, TCFType};
@@ -228,13 +230,35 @@ mod sc_reader {
         SCNetworkServiceGetServiceID, SCNetworkServiceRef, SCNetworkSetCopyCurrent,
         SCNetworkSetCopyServices, SCNetworkSetGetServiceOrder,
     };
-    use system_configuration::sys::preferences::SCPreferencesCreate;
-    use system_configuration::sys::schema_definitions::kSCEntNetProxies;
+    use system_configuration::sys::preferences::{SCPreferencesCreate, SCPreferencesGetValue};
+    use system_configuration::sys::schema_definitions::{
+        kSCEntNetInterface, kSCEntNetProxies, kSCPrefNetworkServices, kSCPropUserDefinedName,
+    };
 
     use super::{
         macos_bypass_snapshot_name, macos_proxy_snapshot_name, macos_services_snapshot_name,
+        parse_legacy_en_service_upgrades, resolve_networksetup_service_name,
         validate_system_proxy_snapshot, MacosProxyKind,
     };
+
+    const SC_NETWORK_INTERFACE_LOCTABLE: &str =
+        "/System/Library/Frameworks/SystemConfiguration.framework/Resources/NetworkInterface.loctable";
+
+    fn legacy_en_service_upgrades() -> &'static [(String, String)] {
+        static UPGRADES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+        UPGRADES.get_or_init(|| {
+            plist::Value::from_file(Path::new(SC_NETWORK_INTERFACE_LOCTABLE))
+                .map(|loctable| parse_legacy_en_service_upgrades(&loctable))
+                .unwrap_or_default()
+        })
+    }
+
+    fn cf_as_string_dict(value: &CFType) -> Option<CFDictionary<CFString, CFType>> {
+        let untyped = value.downcast::<CFDictionary>()?;
+        Some(unsafe {
+            CFDictionary::<CFString, CFType>::wrap_under_get_rule(untyped.as_concrete_TypeRef())
+        })
+    }
 
     struct CfOwned(*const c_void);
 
@@ -289,32 +313,70 @@ mod sc_reader {
             (services, HashMap::new())
         };
 
+        let network_services = unsafe {
+            let raw = SCPreferencesGetValue(prefs, kSCPrefNetworkServices);
+            if raw.is_null() {
+                None
+            } else {
+                cf_as_string_dict(&CFType::wrap_under_get_rule(raw))
+            }
+        };
+
         let mut enabled_services: Vec<(usize, usize, String, SCNetworkServiceRef)> = Vec::new();
         for (raw_idx, entry) in services_array.iter().enumerate() {
             let service = entry.as_CFTypeRef() as SCNetworkServiceRef;
             if service.is_null() || unsafe { SCNetworkServiceGetEnabled(service) } == 0 {
                 continue;
             }
+            let service_id = unsafe {
+                let id_ref = SCNetworkServiceGetServiceID(service);
+                if id_ref.is_null() {
+                    None
+                } else {
+                    Some(CFString::wrap_under_get_rule(id_ref).to_string())
+                }
+            };
+            let service_entity = service_id.as_deref().and_then(|id| {
+                let key = CFString::new(id);
+                network_services
+                    .as_ref()
+                    .and_then(|dict| dict.find(&key))
+                    .and_then(|val| cf_as_string_dict(&val))
+            });
+            // `networksetup -listallnetworkservices` filters internal companion
+            // adapters whose `Interface` dictionary sets `HiddenConfiguration`.
+            if let Some(iface_entity) = service_entity.as_ref().and_then(|entity| {
+                let key = unsafe { CFString::wrap_under_get_rule(kSCEntNetInterface) };
+                entity.find(&key).and_then(|val| cf_as_string_dict(&val))
+            }) {
+                if dict_bool(&iface_entity, "HiddenConfiguration") == Some(true) {
+                    continue;
+                }
+            }
             let name_ref = unsafe { SCNetworkServiceGetName(service) };
             if name_ref.is_null() {
                 continue;
             }
-            let name = unsafe { CFString::wrap_under_get_rule(name_ref) }
-                .to_string()
-                .trim()
-                .to_string();
+            let localized_name = unsafe { CFString::wrap_under_get_rule(name_ref) }.to_string();
+            let stored_name = service_entity.as_ref().and_then(|entity| {
+                let key = unsafe { CFString::wrap_under_get_rule(kSCPropUserDefinedName) };
+                entity
+                    .find(&key)
+                    .and_then(|val| val.downcast::<CFString>())
+                    .map(|s| s.to_string())
+            });
+            let name = resolve_networksetup_service_name(
+                &localized_name,
+                stored_name.as_deref(),
+                legacy_en_service_upgrades(),
+            );
             if name.is_empty() {
                 continue;
             }
-            let id_rank = unsafe {
-                let id_ref = SCNetworkServiceGetServiceID(service);
-                if id_ref.is_null() {
-                    usize::MAX
-                } else {
-                    let id = CFString::wrap_under_get_rule(id_ref).to_string();
-                    order_rank.get(&id).copied().unwrap_or(usize::MAX)
-                }
-            };
+            let id_rank = service_id
+                .as_deref()
+                .and_then(|id| order_rank.get(id).copied())
+                .unwrap_or(usize::MAX);
             enabled_services.push((id_rank, raw_idx, name, service));
         }
 
@@ -674,6 +736,97 @@ fn dedup_ranked_services<T>(
     let mut seen = BTreeSet::new();
     entries.retain(|(_, _, name, _)| seen.insert(name.clone()));
     entries
+}
+
+/// Extracts English legacy (`X-*` / `Y-*`) interface display-name upgrades from
+/// `SystemConfiguration.framework`'s `NetworkInterface.loctable` (for example
+/// `X-iPhone` `"iPhone"` -> `"iPhone USB"`, `X-ether` `"Built-in Ethernet"` ->
+/// `"Ethernet"`). `/usr/sbin/networksetup` is an unbundled CLI executable and
+/// therefore resolves `SCNetworkServiceGetName` against `"en"` rather than the
+/// calling `.app` bundle's UI localization.
+#[cfg(any(target_os = "macos", test))]
+fn parse_legacy_en_service_upgrades(loctable: &plist::Value) -> Vec<(String, String)> {
+    let Some(en) = loctable
+        .as_dictionary()
+        .and_then(|root| root.get("en"))
+        .and_then(plist::Value::as_dictionary)
+    else {
+        return Vec::new();
+    };
+    let mut upgrades = Vec::new();
+    for (key, old_val) in en {
+        let Some(base_key) = key.strip_prefix("X-").or_else(|| key.strip_prefix("Y-")) else {
+            continue;
+        };
+        let (Some(old_str), Some(new_str)) = (
+            old_val.as_string(),
+            en.get(base_key).and_then(plist::Value::as_string),
+        ) else {
+            continue;
+        };
+        let (old_prefix, new_prefix) =
+            match (old_str.strip_suffix("%@"), new_str.strip_suffix("%@")) {
+                (Some(old_p), Some(new_p)) => (old_p, new_p),
+                (None, None) => (old_str, new_str),
+                _ => continue,
+            };
+        if !old_prefix.is_empty()
+            && !old_prefix.contains("%@")
+            && !new_prefix.contains("%@")
+            && old_prefix != new_prefix
+        {
+            let pair = (old_prefix.to_string(), new_prefix.to_string());
+            if !upgrades.contains(&pair) {
+                upgrades.push(pair);
+            }
+        }
+    }
+    upgrades.sort_by(|left, right| {
+        right
+            .0
+            .len()
+            .cmp(&left.0.len())
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    upgrades
+}
+
+/// Resolves the unlocalized Network Service name expected by `/usr/sbin/networksetup`.
+///
+/// Per `configd` `SCNetworkService.c` (`__SCNetworkServiceGetName` /
+/// `SCNetworkServiceSetName`), default hardware service names are persisted in
+/// English under `/NetworkServices/<id>/UserDefinedName` (`kSCPropUserDefinedName`),
+/// whereas `SCNetworkServiceGetName` translates matching default/legacy names
+/// into the calling `.app` bundle's active `CFBundleLocalizations` language
+/// (for example `"Ethernet"` -> `"以太网"` under `zh-Hans`). When
+/// `SCNetworkServiceGetName` leaves `stored_service_name` unchanged, it is
+/// already custom or unlocalized; when it differs, `networksetup` resolves
+/// `stored_service_name` through the `"en"` table (checking current `"en"`
+/// display names before `X-*` legacy upgrades).
+#[cfg(any(target_os = "macos", test))]
+fn resolve_networksetup_service_name(
+    localized_name: &str,
+    stored_service_name: Option<&str>,
+    legacy_en_upgrades: &[(String, String)],
+) -> String {
+    let localized = localized_name.trim();
+    let Some(stored) = stored_service_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    else {
+        return localized.to_string();
+    };
+    if localized == stored {
+        return localized.to_string();
+    }
+    for (old_prefix, new_prefix) in legacy_en_upgrades {
+        if !stored.starts_with(new_prefix.as_str()) {
+            if let Some(suffix) = stored.strip_prefix(old_prefix.as_str()) {
+                return format!("{new_prefix}{suffix}");
+            }
+        }
+    }
+    stored.to_string()
 }
 
 fn parse_macos_network_services(output: &str) -> Vec<String> {
@@ -1555,11 +1708,88 @@ Authenticated Proxy Enabled: 0
         assert!(auth_web.password.is_none());
     }
 
+    #[test]
+    fn resolves_unlocalized_networksetup_service_names_across_locales_and_tethering() {
+        let mut en = plist::Dictionary::new();
+        en.insert("ether".into(), plist::Value::String("Ethernet".into()));
+        en.insert(
+            "X-ether".into(),
+            plist::Value::String("Built-in Ethernet".into()),
+        );
+        en.insert(
+            "multiether".into(),
+            plist::Value::String("Ethernet %@".into()),
+        );
+        en.insert(
+            "X-multiether".into(),
+            plist::Value::String("Built-in Ethernet %@".into()),
+        );
+        en.insert("iPhone".into(), plist::Value::String("iPhone USB".into()));
+        en.insert("X-iPhone".into(), plist::Value::String("iPhone".into()));
+        en.insert("airport".into(), plist::Value::String("Wi-Fi".into()));
+        en.insert("X-airport".into(), plist::Value::String("AirPort".into()));
+        let mut root = plist::Dictionary::new();
+        root.insert("en".into(), plist::Value::Dictionary(en));
+        let upgrades = parse_legacy_en_service_upgrades(&plist::Value::Dictionary(root));
+
+        // Localized `.app` bundles (`zh-Hans`, `ca`, etc.) translate hardware names,
+        // while `networksetup` expects the English `UserDefinedName` / `en` upgrade.
+        assert_eq!(
+            resolve_networksetup_service_name("以太网", Some("Ethernet"), &upgrades),
+            "Ethernet"
+        );
+        assert_eq!(
+            resolve_networksetup_service_name("以太网 2", Some("Ethernet 2"), &upgrades),
+            "Ethernet 2"
+        );
+        assert_eq!(
+            resolve_networksetup_service_name("USB以太网", Some("USB Ethernet"), &upgrades),
+            "USB Ethernet"
+        );
+        assert_eq!(
+            resolve_networksetup_service_name("雷雳网桥", Some("Thunderbolt Bridge"), &upgrades),
+            "Thunderbolt Bridge"
+        );
+        // USB phone tethering (`en7` `iPhone` -> `iPhone USB`) in both `zh-Hans`/`en` and `ca`.
+        assert_eq!(
+            resolve_networksetup_service_name("iPhone USB", Some("iPhone"), &upgrades),
+            "iPhone USB"
+        );
+        assert_eq!(
+            resolve_networksetup_service_name("USB de l’iPhone", Some("iPhone"), &upgrades),
+            "iPhone USB"
+        );
+        // Already-upgraded `iPhone USB` must not double-append ` USB` under non-English locales.
+        assert_eq!(
+            resolve_networksetup_service_name("USB de l’iPhone", Some("iPhone USB"), &upgrades),
+            "iPhone USB"
+        );
+        assert_eq!(
+            resolve_networksetup_service_name("以太网 1", Some("Built-in Ethernet 1"), &upgrades),
+            "Ethernet 1"
+        );
+        // Custom user names and VPN/non-matching services named `iPhone` stay untouched.
+        assert_eq!(
+            resolve_networksetup_service_name("手机热点", Some("手机热点"), &upgrades),
+            "手机热点"
+        );
+        assert_eq!(
+            resolve_networksetup_service_name("iPhone", Some("iPhone"), &upgrades),
+            "iPhone"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn in_process_system_proxy_status_reads_live_preferences_without_mutating_host() {
         let snapshot = system_proxy_status().expect("in-process SCPreferences proxy read");
         validate_system_proxy_snapshot(&snapshot).expect("snapshot contract holds");
-        assert!(!services_from_snapshot(&snapshot).is_empty());
+        let in_process_services = services_from_snapshot(&snapshot);
+        assert!(!in_process_services.is_empty());
+
+        let cli_services = parse_macos_network_services(
+            &run_networksetup(&["-listallnetworkservices".into()]).unwrap(),
+        );
+        assert_eq!(in_process_services, cli_services);
     }
 }
