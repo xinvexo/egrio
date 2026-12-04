@@ -9,14 +9,25 @@ use gtk::prelude::*;
 
 use egrio_ui::node::{ButtonStyle, Icon, TextStyle, Tone};
 
-/// Egrio's own rules on top of libadwaita's stylesheet: the badge, the
-/// status dot, the selected card's edge, the message capsule and its
-/// surface, which grows into the message panel and is drawn like a popover,
-/// the tiles and their test buttons, the code editor's gutter, which has the
-/// ground of its text, and its completion list, the log's text, whose lines
-/// are one height apart on the ground of its card, and the faint tone, which
-/// libadwaita has no class for.
+/// Egrio's own rules on top of libadwaita's stylesheet: the main window's
+/// sidebar on the window's own background with no line between the panes, the
+/// badge, the status dot, the selected card's edge, the message capsule and
+/// its surface, which grows into the message panel and is drawn like a
+/// popover, the tiles and their test buttons, the code editor's gutter, which
+/// has the ground of its text, and its completion list, the log's text, whose
+/// lines are one height apart on the ground of its card, and the faint tone,
+/// which libadwaita has no class for.
 const CSS: &str = "
+/* The sidebar sits on the window's one background with no line between the
+   panes, matching macOS and Windows (libadwaita's `_sidebars.scss` shades and
+   borders `.sidebar-pane`). */
+navigation-split-view.egrio-split > .sidebar-pane,
+navigation-split-view.egrio-split > .sidebar-pane:backdrop {
+  background-color: transparent;
+  color: inherit;
+  box-shadow: none;
+  transition: none;
+}
 .egrio-title-controls > button,
 .egrio-title-controls > menubutton > button {
   min-height: 26px;

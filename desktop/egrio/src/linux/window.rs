@@ -1,6 +1,8 @@
 //! The main window's shell: an `AdwApplicationWindow` holding an
 //! `AdwNavigationSplitView`, whose sidebar and page each have a header bar
-//! of their own ("AdwNavigationSplitView" in the libadwaita documentation).
+//! of their own ("AdwNavigationSplitView" in the libadwaita documentation)
+//! and share the window's one background with no divider between them
+//! (`style.rs`, matching macOS and Windows).
 //! GTK places the window buttons by the desktop's `gtk-decoration-layout`
 //! and libadwaita draws the corners and the shadow. The sidebar lists the
 //! sections at one fixed width. The page's header bar carries the message
@@ -328,6 +330,7 @@ impl MainWindow {
         let page = adw::NavigationPage::new(&frame, &view.title);
 
         let split = adw::NavigationSplitView::new();
+        split.add_css_class("egrio-split");
         split.set_min_sidebar_width(SIDEBAR_WIDTH);
         split.set_max_sidebar_width(SIDEBAR_WIDTH);
         split.set_sidebar(Some(&sidebar_page));
