@@ -464,7 +464,7 @@ mod tests {
 
         let mut cmd = cargo_package(&dir, &host_triple().unwrap());
         let output = cmd
-            .args(["check", "-v"])
+            .args(["check", "-v", "--color=never"])
             .output()
             .expect("run cargo check -v");
 
@@ -494,7 +494,7 @@ mod tests {
             .env_remove("RUSTFLAGS")
             .arg("--config")
             .arg(win_arg)
-            .args(["check", "-v"])
+            .args(["check", "-v", "--color=never"])
             .output()
             .expect("run cargo check -v with Windows path");
         let _ = std::fs::remove_dir_all(&dir);
