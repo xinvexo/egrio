@@ -187,7 +187,21 @@ pub(crate) fn cargo_package(root: &Path, target: &str) -> Command {
         .arg(rustflags_config_arg(&flags));
 
     let root_text = root.to_string_lossy();
-    if !target.ends_with("-msvc") && !root_text.contains(' ') {
+    if target.ends_with("-msvc") {
+        let trim = msvc_trimfile_flags(
+            root,
+            cargo_home.as_deref(),
+            rustup_home.as_deref(),
+            home.as_deref(),
+        );
+        if !trim.is_empty() {
+            let combined = match std::env::var("_CL_") {
+                Ok(existing) if !existing.trim().is_empty() => format!("{existing} {trim}"),
+                _ => trim,
+            };
+            command.env("_CL_", combined);
+        }
+    } else if !root_text.contains(' ') {
         let cflag = format!("-ffile-prefix-map={root_text}=/egrio");
         let combined = match std::env::var("CFLAGS") {
             Ok(existing) if !existing.trim().is_empty() => format!("{existing} {cflag}"),
@@ -196,6 +210,78 @@ pub(crate) fn cargo_package(root: &Path, target: &str) -> Command {
         command.env("CFLAGS", combined);
     }
     command
+}
+
+/// Builds MSVC `cl.exe` `/d1trimfile:` options (passed via `_CL_` so both `cc`
+/// and `cmake` C/C++ builds such as `aws-lc-sys` strip host/registry prefixes
+/// from `__FILE__`, including 8.3 short paths and paths with spaces). Ordered
+/// from most specific to broadest; trailing `\\` prevents escaping the closing
+/// quote in `CommandLineToArgvW` while trimming the directory separator.
+fn msvc_trimfile_flags(
+    root: &Path,
+    cargo_home: Option<&Path>,
+    rustup_home: Option<&Path>,
+    home: Option<&Path>,
+) -> String {
+    let mut flags = Vec::new();
+    let mut push_one = |candidate: &str| {
+        let normalized = candidate.replace('/', "\\");
+        let trimmed = normalized.trim_end_matches('\\');
+        if trimmed.len() >= 2 && !trimmed.ends_with(':') && !trimmed.contains('"') {
+            let flag = format!("/d1trimfile:\"{trimmed}\\\\\"");
+            if !flags.contains(&flag) {
+                flags.push(flag);
+            }
+        }
+    };
+    for dir in [Some(root), cargo_home, rustup_home, home]
+        .into_iter()
+        .flatten()
+    {
+        push_one(&dir.to_string_lossy());
+        if let Ok(canonical) = std::fs::canonicalize(dir) {
+            let canon_text = canonical.to_string_lossy();
+            let stripped = canon_text.strip_prefix(r"\\?\").unwrap_or(&canon_text);
+            push_one(stripped);
+        }
+        #[cfg(windows)]
+        if let Some(short) = windows_short_path(dir) {
+            let stripped = short.strip_prefix(r"\\?\").unwrap_or(&short);
+            push_one(stripped);
+        }
+    }
+    flags.join(" ")
+}
+
+#[cfg(windows)]
+fn windows_short_path(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetShortPathNameW(long_path: *const u16, short_path: *mut u16, buffer_len: u32) -> u32;
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), len) };
+    if written == 0 || written as usize >= buf.len() {
+        return None;
+    }
+    buf.truncate(written as usize);
+    Some(
+        std::ffi::OsString::from_wide(&buf)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// Builds `--remap-path-prefix` flags from broadest (`home`) to most specific
@@ -429,16 +515,22 @@ mod tests {
     #[test]
     fn package_adds_the_c_prefix_map_only_for_non_msvc_targets() {
         let root = Path::new("checkout");
-        let cflags = |target| {
+        let env_of = |target, name| {
             cargo_package(root, target)
                 .get_envs()
                 .find_map(|(key, value)| {
-                    (key == "CFLAGS").then(|| value.unwrap().to_string_lossy().into_owned())
+                    (key == name).then(|| value.unwrap().to_string_lossy().into_owned())
                 })
         };
-        assert!(cflags("x86_64-pc-windows-msvc").is_none());
+        assert!(env_of("x86_64-pc-windows-msvc", "CFLAGS").is_none());
+        let cl = env_of("x86_64-pc-windows-msvc", "_CL_").expect("MSVC _CL_ trimfile flags");
+        assert!(
+            cl.contains(r#"/d1trimfile:"checkout\\""#),
+            "unexpected _CL_: {cl}"
+        );
         for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
-            assert!(cflags(target)
+            assert!(env_of(target, "_CL_").is_none());
+            assert!(env_of(target, "CFLAGS")
                 .unwrap()
                 .ends_with("-ffile-prefix-map=checkout=/egrio"));
         }
