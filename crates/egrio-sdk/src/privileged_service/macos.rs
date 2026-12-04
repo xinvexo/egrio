@@ -29,7 +29,7 @@ use objc2_foundation::NSString;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use serde::Serialize;
 
-use super::{PrivilegedServiceState, PrivilegedServiceStatus};
+use super::{PrivilegedServiceElevationError, PrivilegedServiceState, PrivilegedServiceStatus};
 
 /// Where launchd's registration of the service stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -150,7 +150,7 @@ pub fn macos_daemon_executable_matches(bundled_service: &Path) -> Result<bool, S
 /// authorizes the current user UID.
 pub fn bootstrap_macos_daemon_elevated(
     bundled_service: &Path,
-) -> Result<MacosDaemonBootstrap, String> {
+) -> Result<MacosDaemonBootstrap, PrivilegedServiceElevationError> {
     let uid = caller_user_uid().to_string();
     match run_service_elevated(
         bundled_service,
@@ -158,7 +158,9 @@ pub fn bootstrap_macos_daemon_elevated(
         "installing",
     ) {
         Ok(()) => Ok(MacosDaemonBootstrap::Started),
-        Err(error) if error.contains(MACOS_DAEMON_BTM_DISABLED_MARKER) => {
+        Err(PrivilegedServiceElevationError::Failed(error))
+            if error.contains(MACOS_DAEMON_BTM_DISABLED_MARKER) =>
+        {
             Ok(MacosDaemonBootstrap::ApprovalRequired)
         }
         Err(error) => Err(error),
@@ -166,7 +168,9 @@ pub fn bootstrap_macos_daemon_elevated(
 }
 
 /// Stops and removes the root LaunchDaemon installation.
-pub fn uninstall_macos_daemon_elevated(bundled_service: &Path) -> Result<(), String> {
+pub fn uninstall_macos_daemon_elevated(
+    bundled_service: &Path,
+) -> Result<(), PrivilegedServiceElevationError> {
     run_service_elevated(
         bundled_service,
         &[MACOS_SERVICE_UNINSTALL_COMMAND],
@@ -194,10 +198,12 @@ fn run_service_elevated(
     bundled_service: &Path,
     arguments: &[&str],
     doing: &str,
-) -> Result<(), String> {
-    let service_str = bundled_service
-        .to_str()
-        .ok_or_else(|| "service executable path is not valid UTF-8".to_string())?;
+) -> Result<(), PrivilegedServiceElevationError> {
+    let service_str = bundled_service.to_str().ok_or_else(|| {
+        PrivilegedServiceElevationError::Failed(
+            "service executable path is not valid UTF-8".to_string(),
+        )
+    })?;
     let command_label = arguments.first().copied().unwrap_or("command");
     let output = if process_is_root() {
         Command::new(bundled_service).args(arguments).output()
@@ -224,7 +230,11 @@ fn run_service_elevated(
         command.args(arguments);
         command.output()
     }
-    .map_err(|error| format!("failed to launch elevated egrio-service {command_label}: {error}"))?;
+    .map_err(|error| {
+        PrivilegedServiceElevationError::Failed(format!(
+            "failed to launch elevated egrio-service {command_label}: {error}"
+        ))
+    })?;
 
     if output.status.success() {
         return Ok(());
@@ -234,15 +244,17 @@ fn run_service_elevated(
     let detail = if !stderr.is_empty() { stderr } else { stdout };
     // AppleScript `userCanceledErr` (-128) when the user dismisses the prompt.
     if detail.contains("(-128)") {
-        return Err(format!("{doing} the Egrio service was cancelled"));
+        return Err(PrivilegedServiceElevationError::Cancelled);
     }
     if detail.is_empty() {
-        return Err(format!(
+        return Err(PrivilegedServiceElevationError::Failed(format!(
             "{doing} the Egrio service failed ({})",
             output.status
-        ));
+        )));
     }
-    Err(format!("{doing} the Egrio service failed: {detail}"))
+    Err(PrivilegedServiceElevationError::Failed(format!(
+        "{doing} the Egrio service failed: {detail}"
+    )))
 }
 
 fn process_is_root() -> bool {

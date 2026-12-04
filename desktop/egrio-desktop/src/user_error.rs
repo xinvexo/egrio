@@ -124,6 +124,9 @@ pub enum UserError {
     ServiceRegistrationFailed,
     ServiceRestartPending,
     ServiceStillAnswers,
+    ServiceDidNotStart,
+    ElevationCancelled,
+    ElevationNotAuthorized,
     WintunMissing,
     ServiceExecutableMissing(String),
     PkexecMissing,
@@ -361,6 +364,11 @@ impl fmt::Display for UserError {
                 f.write_str("the updated Egrio service is installed and waiting to restart")
             }
             Self::ServiceStillAnswers => f.write_str("the Egrio service still answers"),
+            Self::ServiceDidNotStart => f.write_str("the Egrio service did not start"),
+            Self::ElevationCancelled => f.write_str("administrator approval was cancelled"),
+            Self::ElevationNotAuthorized => {
+                f.write_str("administrator authorization was not granted")
+            }
             Self::WintunMissing => f.write_str("wintun.dll is missing beside Egrio"),
             Self::ServiceExecutableMissing(name) => {
                 write!(f, "{name} is missing beside Egrio")

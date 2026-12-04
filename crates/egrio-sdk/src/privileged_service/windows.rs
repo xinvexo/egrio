@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Services::{
     SERVICE_STOPPED, SERVICE_STOP_PENDING,
 };
 
-use super::{PrivilegedServiceState, PrivilegedServiceStatus};
+use super::{PrivilegedServiceElevationError, PrivilegedServiceState, PrivilegedServiceStatus};
 
 const SERVICE_START_WAIT_ATTEMPTS: usize = 25;
 
@@ -97,12 +97,14 @@ fn status_from_service_state(service_name: &str, current_state: u32) -> Privileg
 
 /// Installs or re-points, then starts, the service through one elevated
 /// `egrio-service bootstrap-windows-service` process.
-pub fn bootstrap_privileged_service_elevated(service_executable_path: &Path) -> Result<(), String> {
+pub fn bootstrap_privileged_service_elevated(
+    service_executable_path: &Path,
+) -> Result<(), PrivilegedServiceElevationError> {
     match run_service_elevated(service_executable_path, WINDOWS_SERVICE_BOOTSTRAP_COMMAND)? {
         0 => Ok(()),
-        exit_code => Err(format!(
+        exit_code => Err(PrivilegedServiceElevationError::Failed(format!(
             "elevated privileged service bootstrap exited with code {exit_code}"
-        )),
+        ))),
     }
 }
 
@@ -110,19 +112,24 @@ pub fn bootstrap_privileged_service_elevated(service_executable_path: &Path) -> 
 /// `egrio-service uninstall-windows-service` process. The command removes an
 /// Egrio registration wherever it points, so a host first reads that it
 /// runs the copy beside itself.
-pub fn uninstall_privileged_service_elevated(service_executable_path: &Path) -> Result<(), String> {
+pub fn uninstall_privileged_service_elevated(
+    service_executable_path: &Path,
+) -> Result<(), PrivilegedServiceElevationError> {
     match run_service_elevated(service_executable_path, WINDOWS_SERVICE_UNINSTALL_COMMAND)? {
         0 => Ok(()),
-        exit_code => Err(format!(
+        exit_code => Err(PrivilegedServiceElevationError::Failed(format!(
             "elevated privileged service removal exited with code {exit_code}"
-        )),
+        ))),
     }
 }
 
 /// Runs one `egrio-service` command elevated and waits for its exit code:
 /// the user sees a single UAC prompt and the desktop app never runs
 /// elevated.
-fn run_service_elevated(service_executable_path: &Path, command: &str) -> Result<u32, String> {
+fn run_service_elevated(
+    service_executable_path: &Path,
+    command: &str,
+) -> Result<u32, PrivilegedServiceElevationError> {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, WaitForSingleObject, INFINITE,
@@ -132,9 +139,11 @@ fn run_service_elevated(service_executable_path: &Path, command: &str) -> Result
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    let executable = service_executable_path
-        .to_str()
-        .ok_or_else(|| "service executable path is not valid UTF-8".to_string())?;
+    let executable = service_executable_path.to_str().ok_or_else(|| {
+        PrivilegedServiceElevationError::Failed(
+            "service executable path is not valid UTF-8".to_string(),
+        )
+    })?;
     let verb = wide_null("runas");
     let file = wide_null(executable);
     let parameters = wide_null(command);
@@ -153,18 +162,18 @@ fn run_service_elevated(service_executable_path: &Path, command: &str) -> Result
         let error = unsafe { GetLastError() };
         // ERROR_CANCELLED (1223) is the user declining the UAC prompt.
         if error == 1223 {
-            return Err("the administrator approval was declined".into());
+            return Err(PrivilegedServiceElevationError::Cancelled);
         }
-        return Err(format!(
+        return Err(PrivilegedServiceElevationError::Failed(format!(
             "failed to launch elevated egrio-service {command}: {}",
             os_error_message(error)
-        ));
+        )));
     }
 
     if info.hProcess.is_null() {
-        return Err(format!(
+        return Err(PrivilegedServiceElevationError::Failed(format!(
             "elevated egrio-service {command} did not return a process handle"
-        ));
+        )));
     }
 
     unsafe {
@@ -173,14 +182,14 @@ fn run_service_elevated(service_executable_path: &Path, command: &str) -> Result
         let read_code = GetExitCodeProcess(info.hProcess, &mut code);
         CloseHandle(info.hProcess);
         if wait != WAIT_OBJECT_0 {
-            return Err(format!(
+            return Err(PrivilegedServiceElevationError::Failed(format!(
                 "failed to wait for elevated egrio-service {command}"
-            ));
+            )));
         }
         if read_code == 0 {
-            return Err(format!(
+            return Err(PrivilegedServiceElevationError::Failed(format!(
                 "failed to read the exit code of elevated egrio-service {command}"
-            ));
+            )));
         }
         Ok(code)
     }

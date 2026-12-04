@@ -223,6 +223,9 @@ impl Text {
             UserError::ServiceRegistrationFailed => "未能注册 Egrio 服务".into(),
             UserError::ServiceRestartPending => "新版 Egrio 服务已安装，正在等待重启切换".into(),
             UserError::ServiceStillAnswers => "Egrio 服务仍在运行".into(),
+            UserError::ServiceDidNotStart => "Egrio 服务未能启动".into(),
+            UserError::ElevationCancelled => "已取消管理员授权".into(),
+            UserError::ElevationNotAuthorized => "未获得管理员授权".into(),
             UserError::WintunMissing => "应用目录缺少 wintun.dll".into(),
             UserError::ServiceExecutableMissing(name) => {
                 format!("应用旁缺少 {name}")
@@ -271,6 +274,31 @@ mod tests {
         assert_eq!(
             en.unsupported_node_hint(&nested),
             "Egrio can't connect through this node yet: dialer-proxy 'Relay' cannot be used: vmess nodes are not supported yet"
+        );
+
+        assert_eq!(
+            zh.user_error(&UserError::ElevationCancelled),
+            "已取消管理员授权"
+        );
+        assert_eq!(
+            en.user_error(&UserError::ElevationCancelled),
+            "administrator approval was cancelled"
+        );
+        assert_eq!(
+            zh.user_error(&UserError::ElevationNotAuthorized),
+            "未获得管理员授权"
+        );
+        assert_eq!(
+            en.user_error(&UserError::ElevationNotAuthorized),
+            "administrator authorization was not granted"
+        );
+        assert_eq!(
+            zh.user_error(&UserError::PkexecMissing),
+            "系统未安装 pkexec"
+        );
+        assert_eq!(
+            zh.user_error(&UserError::ServiceDidNotStart),
+            "Egrio 服务未能启动"
         );
     }
 }

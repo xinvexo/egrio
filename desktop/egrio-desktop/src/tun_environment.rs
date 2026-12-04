@@ -67,6 +67,20 @@ fn bundled_service_executable(file_name: &str) -> Option<std::path::PathBuf> {
     sibling.is_file().then_some(sibling)
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn elevation_error(
+    error: egrio_sdk::privileged_service::PrivilegedServiceElevationError,
+) -> UserError {
+    use egrio_sdk::privileged_service::PrivilegedServiceElevationError;
+    match error {
+        PrivilegedServiceElevationError::Cancelled => UserError::ElevationCancelled,
+        PrivilegedServiceElevationError::NotAuthorized => UserError::ElevationNotAuthorized,
+        PrivilegedServiceElevationError::PkexecMissing => UserError::PkexecMissing,
+        PrivilegedServiceElevationError::ServiceDidNotStart => UserError::ServiceDidNotStart,
+        PrivilegedServiceElevationError::Failed(message) => UserError::Message(message),
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use std::path::{Path, PathBuf};
@@ -148,7 +162,7 @@ mod platform {
         // One UAC prompt installs or re-points, repairs and starts it.
         if let Err(error) = bootstrap_privileged_service_elevated(&service) {
             return TunEnvironment::Blocked {
-                error: UserError::message(error),
+                error: super::elevation_error(error),
             };
         }
         match service_serves(&service) {
@@ -171,7 +185,7 @@ mod platform {
         if !registered_here(&service) {
             return Err(UserError::ServiceNotRegisteredFromThisApp);
         }
-        uninstall_privileged_service_elevated(&service).map_err(UserError::message)
+        uninstall_privileged_service_elevated(&service).map_err(super::elevation_error)
     }
 
     /// The service executable beside this app, with the driver it loads.
@@ -329,7 +343,7 @@ mod platform {
         {
             let cleaned = crate::async_runtime::spawn_blocking(|| {
                 let service = bundled_service()?;
-                uninstall_macos_daemon_elevated(&service).map_err(UserError::message)
+                uninstall_macos_daemon_elevated(&service).map_err(super::elevation_error)
             })
             .await
             .unwrap_or_else(|error| {
@@ -405,7 +419,7 @@ mod platform {
             _ => {}
         }
         let bootstrap = crate::async_runtime::spawn_blocking(|| {
-            bootstrap_macos_daemon_elevated(&bundled_service()?).map_err(UserError::message)
+            bootstrap_macos_daemon_elevated(&bundled_service()?).map_err(super::elevation_error)
         })
         .await
         .unwrap_or_else(|error| {
@@ -457,7 +471,7 @@ mod platform {
                     unregister_macos_service().map_err(UserError::message)
                 } else if macos_daemon_is_installed() {
                     let service = bundled_service()?;
-                    uninstall_macos_daemon_elevated(&service).map_err(UserError::message)
+                    uninstall_macos_daemon_elevated(&service).map_err(super::elevation_error)
                 } else {
                     Err(UserError::ServiceNotInstalled)
                 }
@@ -472,7 +486,7 @@ mod platform {
                 if !macos_daemon_is_installed() {
                     return Err(UserError::ServiceNotInstalled);
                 }
-                uninstall_macos_daemon_elevated(&service).map_err(UserError::message)
+                uninstall_macos_daemon_elevated(&service).map_err(super::elevation_error)
             })
             .await
             .map_err(|error| {
@@ -570,7 +584,7 @@ mod platform {
         // restarts it.
         if let Err(error) = bootstrap_privileged_service_elevated(&service) {
             return TunEnvironment::Blocked {
-                error: UserError::message(error),
+                error: super::elevation_error(error),
             };
         }
         match privileged_service_serves(&service) {
@@ -594,7 +608,7 @@ mod platform {
         if !privileged_service_installed_for_host(&service) {
             return Err(UserError::ServiceNotRegisteredFromThisApp);
         }
-        uninstall_privileged_service_elevated(&service).map_err(UserError::message)
+        uninstall_privileged_service_elevated(&service).map_err(super::elevation_error)
     }
 
     fn bundled_service() -> Result<PathBuf, UserError> {

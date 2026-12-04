@@ -15,7 +15,7 @@ use egrio_platform_linux::{
     LINUX_SERVICE_UNIT_PATH,
 };
 
-use super::{PrivilegedServiceState, PrivilegedServiceStatus};
+use super::{PrivilegedServiceElevationError, PrivilegedServiceState, PrivilegedServiceStatus};
 
 const START_WAIT: Duration = Duration::from_secs(5);
 /// Unit states systemd moves through on its own, such as the restart of a
@@ -135,7 +135,9 @@ fn same_executable(installed: &Path, bundled: &Path) -> Result<bool, String> {
 
 /// Lets the helper serve the current user, installing or updating it outside
 /// a package, and starts it.
-pub fn bootstrap_privileged_service_elevated(service_executable_path: &Path) -> Result<(), String> {
+pub fn bootstrap_privileged_service_elevated(
+    service_executable_path: &Path,
+) -> Result<(), PrivilegedServiceElevationError> {
     let uid = unsafe { libc::getuid() }.to_string();
     run_service_elevated(
         service_executable_path,
@@ -145,7 +147,7 @@ pub fn bootstrap_privileged_service_elevated(service_executable_path: &Path) -> 
     let deadline = Instant::now() + START_WAIT;
     while unit_state().as_deref() != Ok("active") {
         if Instant::now() >= deadline {
-            return Err("the Egrio service did not start".into());
+            return Err(PrivilegedServiceElevationError::ServiceDidNotStart);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -155,7 +157,9 @@ pub fn bootstrap_privileged_service_elevated(service_executable_path: &Path) -> 
 /// Stops and disables the helper and removes what it keeps: the copy and
 /// unit installed outside a package, the users it serves and its session
 /// records. The helper refuses while TUN mode's resources exist.
-pub fn uninstall_privileged_service_elevated(service_executable_path: &Path) -> Result<(), String> {
+pub fn uninstall_privileged_service_elevated(
+    service_executable_path: &Path,
+) -> Result<(), PrivilegedServiceElevationError> {
     run_service_elevated(
         service_executable_path,
         &[LINUX_SERVICE_UNINSTALL_COMMAND],
@@ -170,23 +174,82 @@ fn run_service_elevated(
     service_executable_path: &Path,
     arguments: &[&str],
     doing: &str,
-) -> Result<(), String> {
+) -> Result<(), PrivilegedServiceElevationError> {
     let output = Command::new("pkexec")
         .arg(service_executable_path)
         .args(arguments)
         .output()
-        .map_err(|error| format!("failed to run pkexec: {error}"))?;
+        .map_err(|error| map_pkexec_spawn_error(&error))?;
     if output.status.success() {
         return Ok(());
     }
-    // pkexec(1): 126 when the user dismissed the authentication dialog,
-    // 127 when authorization was refused or could not be obtained.
-    Err(match output.status.code() {
-        Some(126) => format!("{doing} the Egrio service was cancelled"),
-        Some(127) => format!("{doing} the Egrio service was not authorized"),
-        _ => format!(
-            "{doing} the Egrio service failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-    })
+    Err(map_pkexec_failure(
+        doing,
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).trim(),
+    ))
+}
+
+fn map_pkexec_spawn_error(error: &std::io::Error) -> PrivilegedServiceElevationError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        PrivilegedServiceElevationError::PkexecMissing
+    } else {
+        PrivilegedServiceElevationError::Failed(format!("failed to run pkexec: {error}"))
+    }
+}
+
+/// pkexec(1): 126 when the user dismissed the authentication dialog,
+/// 127 when authorization was refused or could not be obtained.
+fn map_pkexec_failure(
+    doing: &str,
+    exit_code: Option<i32>,
+    stderr: &str,
+) -> PrivilegedServiceElevationError {
+    match exit_code {
+        Some(126) => PrivilegedServiceElevationError::Cancelled,
+        Some(127) => PrivilegedServiceElevationError::NotAuthorized,
+        Some(code) if stderr.is_empty() => PrivilegedServiceElevationError::Failed(format!(
+            "{doing} the Egrio service failed (exit code {code})"
+        )),
+        None if stderr.is_empty() => {
+            PrivilegedServiceElevationError::Failed(format!("{doing} the Egrio service failed"))
+        }
+        _ => PrivilegedServiceElevationError::Failed(format!(
+            "{doing} the Egrio service failed: {stderr}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkexec_spawn_and_exit_codes_map_to_structured_elevation_errors() {
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(
+            map_pkexec_spawn_error(&missing),
+            PrivilegedServiceElevationError::PkexecMissing
+        );
+        assert_eq!(
+            map_pkexec_failure("installing", Some(126), "Request dismissed"),
+            PrivilegedServiceElevationError::Cancelled
+        );
+        assert_eq!(
+            map_pkexec_failure("installing", Some(127), "Not authorized"),
+            PrivilegedServiceElevationError::NotAuthorized
+        );
+        assert_eq!(
+            map_pkexec_failure("removing", Some(1), "tunnel active"),
+            PrivilegedServiceElevationError::Failed(
+                "removing the Egrio service failed: tunnel active".into()
+            )
+        );
+        assert_eq!(
+            map_pkexec_failure("installing", Some(1), ""),
+            PrivilegedServiceElevationError::Failed(
+                "installing the Egrio service failed (exit code 1)".into()
+            )
+        );
+    }
 }

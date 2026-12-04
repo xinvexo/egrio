@@ -10,6 +10,7 @@
 
 pub use crate::bootstrap::checkpoint_uses_remote_ports;
 use serde::Serialize;
+use std::fmt;
 
 #[cfg(all(target_os = "linux", feature = "platform-linux"))]
 mod linux;
@@ -64,6 +65,38 @@ pub enum PrivilegedServiceState {
     Running,
     Unhealthy,
 }
+
+/// Failure of an interactive privileged-service install or removal command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrivilegedServiceElevationError {
+    /// The user dismissed or declined the OS elevation prompt (`pkexec` 126,
+    /// Windows `ERROR_CANCELLED`, macOS AppleScript `-128`).
+    Cancelled,
+    /// Authorization was refused or no authentication agent is available in the
+    /// caller's session (`pkexec` 127).
+    NotAuthorized,
+    /// `pkexec` is not installed on this Linux system.
+    PkexecMissing,
+    /// Elevation succeeded, but the service did not reach the running state
+    /// within the startup budget.
+    ServiceDidNotStart,
+    /// Command or OS error diagnostic.
+    Failed(String),
+}
+
+impl fmt::Display for PrivilegedServiceElevationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("administrator approval was cancelled"),
+            Self::NotAuthorized => f.write_str("administrator authorization was not granted"),
+            Self::PkexecMissing => f.write_str("pkexec is not installed"),
+            Self::ServiceDidNotStart => f.write_str("the Egrio service did not start"),
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for PrivilegedServiceElevationError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PrivilegedServiceStatus {

@@ -38,11 +38,14 @@ pub fn run_from_environment() -> bool {
         (_, "status") => Ok(()),
         (true, "register") => register_macos_service().map(drop),
         (true, "unregister") => unregister_macos_service(),
-        (false, "register") => bundled_service()
-            .and_then(|service| bootstrap_macos_daemon_elevated(&service).map(drop)),
-        (false, "unregister") => {
-            bundled_service().and_then(|service| uninstall_macos_daemon_elevated(&service))
-        }
+        (false, "register") => bundled_service().and_then(|service| {
+            bootstrap_macos_daemon_elevated(&service)
+                .map(drop)
+                .map_err(|error| error.to_string())
+        }),
+        (false, "unregister") => bundled_service().and_then(|service| {
+            uninstall_macos_daemon_elevated(&service).map_err(|error| error.to_string())
+        }),
         (_, other) => {
             eprintln!("EGRIO_MACOS_SERVICE must be status|register|unregister, got '{other}'");
             std::process::exit(2);
