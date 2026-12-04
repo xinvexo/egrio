@@ -1,0 +1,9 @@
+Windows::Networking::Connectivity::NetworkInformation::GetConnectionProfiles
+Windows::Networking::Connectivity::IConnectionProfile::{get_NetworkAdapter, GetNetworkConnectivityLevel}
+Windows::Networking::Connectivity::INetworkAdapter::get_NetworkAdapterId
+Windows::Networking::Connectivity::NetworkConnectivityLevel::None
+Windows::Networking::NetworkOperators::NetworkOperatorTetheringManager::CreateFromConnectionProfile
+Windows::Networking::NetworkOperators::INetworkOperatorTetheringManager::{get_TetheringOperationalState, StartTetheringAsync, StopTetheringAsync}
+Windows::Networking::NetworkOperators::INetworkOperatorTetheringOperationResult::{get_AdditionalErrorMessage, get_Status}
+Windows::Networking::NetworkOperators::TetheringOperationalState::{InTransition, Off, On}
+Windows::Networking::NetworkOperators::TetheringOperationStatus::Success

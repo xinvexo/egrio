@@ -1,0 +1,171 @@
+# Builds the desktop app's packages on each platform and publishes them as a
+# GitHub release with their SHA-256 checksums.
+# Pushing the tag v<version>, the workspace's version, publishes the release
+# the app's update check finds; running the workflow by hand builds the
+# packages as the run's artifacts only.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Where the release goes and where the app looks for releases
+  # (desktop/egrio-desktop/src/updates.rs).
+  EGRIO_RELEASES_REPOSITORY: ${{ vars.RELEASES_REPOSITORY || github.repository }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Version
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::could not read workspace version from Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME is not v$version, the workspace's version"
+            exit 1
+          fi
+
+  macos:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: aarch64
+          - target: x86_64-apple-darwin
+            arch: x64
+    # Apple silicon builds both; the Intel package is cross-compiled.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - name: Rosetta
+        # Packaging runs the service it built once, here an Intel binary.
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Package
+        # Public macOS releases are always ad-hoc signed (--identity -) and
+        # carry an Ed25519 publisher attestation over their cdhashes.
+        env:
+          EGRIO_MACOS_PUBLISHER_KEY: ${{ secrets.MACOS_PUBLISHER_SIGNING_KEY }}
+          EGRIO_REQUIRE_PUBLISHER_KEY: ${{ github.ref_type == 'tag' && '1' || '' }}
+        run: cargo xtask package --target ${{ matrix.target }} --identity -
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/bundle/dmg/Egrio_${{ needs.version.outputs.version }}_${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Package
+        run: cargo xtask package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/Egrio_${{ needs.version.outputs.version }}_x64-setup.exe
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GTK
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev pkg-config binutils
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Package
+        run: cargo xtask package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: target/release/bundle/deb/egrio_${{ needs.version.outputs.version }}_${{ matrix.arch }}.deb
+          if-no-files-found: error
+
+  release:
+    needs: [version, macos, windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Checksums
+        working-directory: packages
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          files=(
+            "Egrio_${VERSION}_aarch64.dmg"
+            "Egrio_${VERSION}_x64.dmg"
+            "Egrio_${VERSION}_x64-setup.exe"
+            "egrio_${VERSION}_amd64.deb"
+            "egrio_${VERSION}_arm64.deb"
+          )
+          for file in "${files[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::missing expected release asset $file"
+              exit 1
+            fi
+          done
+          sha256sum -- "${files[@]}" > ../SHA256SUMS
+          mv ../SHA256SUMS ./SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish
+        env:
+          # A token for another repository when the release goes there.
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          options=(--repo "$EGRIO_RELEASES_REPOSITORY" --title "Egrio $VERSION")
+          # The app's update check passes over prereleases.
+          case "$VERSION" in *-*) options+=(--prerelease) ;; esac
+          if [ "$EGRIO_RELEASES_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then
+            options+=(--verify-tag --generate-notes)
+          else
+            source_url="https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}"
+            license_url="https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/LICENSE"
+            options+=(--notes "$(printf 'Egrio %s\n\nSource: %s\nLicense: %s\n' "$VERSION" "$source_url" "$license_url")")
+          fi
+          gh release create "$GITHUB_REF_NAME" packages/* --draft "${options[@]}"
+          gh release edit "$GITHUB_REF_NAME" --repo "$EGRIO_RELEASES_REPOSITORY" --draft=false

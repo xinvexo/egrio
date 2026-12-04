@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full test suite on all platforms
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.full && 'full' || 'static' }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      docs: ${{ steps.classify.outputs.docs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changes
+        id: classify
+        shell: python
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          def entrypoints_only():
+              event = os.environ["EVENT_NAME"]
+              if event == "pull_request":
+                  base, head = os.environ["PR_BASE_SHA"], os.environ["PR_HEAD_SHA"]
+              elif event == "push":
+                  base, head = os.environ["PUSH_BASE_SHA"], os.environ["PUSH_HEAD_SHA"]
+              else:
+                  return False
+              for sha in (base, head):
+                  if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == "0" * 40:
+                      return False
+                  if subprocess.run(["git", "cat-file", "-e", sha + "^{commit}"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                      return False
+              result = subprocess.run(
+                  ["git", "diff", "--no-renames", "--name-only", "-z", base, head, "--"],
+                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+              )
+              if result.returncode:
+                  return False
+              paths = [path for path in result.stdout.split(b"\0") if path]
+              with open("scripts/public-markdown.json", encoding="utf-8") as manifest:
+                  public_docs = {path.encode() for path in json.load(manifest)}
+              return bool(paths) and public_docs.issuperset(paths)
+
+          docs_only = entrypoints_only()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"code={'false' if docs_only else 'true'}\n")
+              output.write(f"docs={'true' if docs_only else 'false'}\n")
+          print("Public Markdown only: policy gate" if docs_only else "Platform gates required")
+
+  docs:
+    name: Documentation policy
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Documentation policy check
+        run: cargo xtask docs
+
+  check:
+    name: Check (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.full && 90 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            runner: macos-26
+          - platform: Windows
+            runner: windows-2025
+          - platform: Linux
+            runner: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev pkg-config build-essential iproute2
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-${{ runner.os }}-${{ runner.arch }}-${{ github.event_name == 'workflow_dispatch' && inputs.full && 'full' || 'static' }}
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Save before rust-cache's post-step removes non-Cargo files from target.
+      - name: Windows SDK cache
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/windows-app-sdk
+            target/wintun
+          key: windows-sdk-${{ runner.arch }}-${{ hashFiles('xtask/src/windows_app_sdk.rs', 'xtask/src/wintun.rs', 'xtask/src/pinned.rs') }}
+      - name: Windows build dependencies
+        if: runner.os == 'Windows'
+        run: cargo xtask windows-deps
+      - name: Static check
+        if: github.event_name != 'workflow_dispatch' || !inputs.full
+        run: cargo xtask check
+      - name: Core unit tests
+        if: github.event_name != 'workflow_dispatch' || !inputs.full
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ulimit -S -n 8192
+          fi
+          cargo test -p egrio-host -p egrio-core -p egrio-runtime -p egrio-sdk -p egrio-service
+      - name: Full check
+        if: github.event_name == 'workflow_dispatch' && inputs.full
+        run: cargo xtask check --full

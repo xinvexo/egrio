@@ -1,0 +1,46 @@
+/target/
+crates/egrio-platform-macos/macos/.build/
+.idea/
+
+# Local editor and agent directories
+.claude/
+.winc/
+
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+
+.env
+.env.*
+!.env.example
+
+# Private signing material
+*.p12
+*.pfx
+*.keychain
+*.keychain-db
+*.mobileprovision
+*.provisionprofile
+
+# Local validation and benchmark artifacts
+/validation-reports/
+/crates/egrio-core/bench/*_baseline.json
+*.pcap
+*.pcapng
+*.har
+
+# Local design references, not part of the product
+reference/
+
+# Documentation bodies and local agent entry files stay out of Git.
+*.md
+*.markdown
+*.mdx
+*.rst
+*.adoc
+*.asciidoc
+!/README.md
+!/docs/README.zh-CN.md
+!/SECURITY.md
+!/docs/SECURITY.zh-CN.md
