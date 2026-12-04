@@ -172,6 +172,8 @@ fn stale_public_ip_response_is_ignored() {
             isp: None,
             organization: None,
             asn: None,
+            flag_emoji: None,
+            flag_svg: None,
         }),
         ipv6: None,
     };
@@ -545,6 +547,8 @@ fn egress_lifecycle_is_event_driven_lazy_off_page_and_cached_across_close_reopen
             isp: Some("ISP".into()),
             organization: None,
             asn: Some(100),
+            flag_emoji: Some("🇭🇰".into()),
+            flag_svg: None,
         }),
         ipv6: None,
     };

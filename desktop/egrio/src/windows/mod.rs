@@ -152,6 +152,7 @@ fn clear_xaml_tls() {
     test_control::clear_tls();
     tray::clear_tls();
     table::clear_tls();
+    images::clear_tls();
     xaml::clear_tls();
     app::clear_tls();
     SLOT.with(DriverSlot::clear_events);

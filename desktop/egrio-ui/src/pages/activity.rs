@@ -23,10 +23,10 @@ use crate::format;
 use crate::latency::{milliseconds_text, milliseconds_tone};
 use crate::msg::{ActivityMsg, Msg};
 use crate::node::{
-    badge, button, caption, card, chart as chart_node, column, heading, icon_button, row,
+    badge, button, caption, card, chart as chart_node, column, flag, heading, icon_button, row,
     segmented, separator, spacer, stack, symbol, table, text, Axis, ButtonStyle, Cell, Chart,
-    Column, ColumnAlign, ColumnWidth, CrossAlign, Handler, Icon, Node, Row, Selection, Table,
-    TextStyle, Tone,
+    Column, ColumnAlign, ColumnWidth, CrossAlign, Handler, Icon, Image, Node, Row, Selection,
+    Table, TextStyle, Tone,
 };
 use crate::runtime::egress::is_terminal_outbound;
 use crate::state::{GroupBy, Remote, Section, State};
@@ -622,27 +622,13 @@ fn provider(info: &PublicIpAddressInfo) -> String {
     }
 }
 
-fn country_flag_emoji(code: &str) -> Option<String> {
-    let trimmed = code.trim();
-    if trimmed.len() != 2 || !trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return None;
-    }
-    let mut bytes = trimmed.bytes();
-    let first = char::from_u32(0x1F1E6 + u32::from(bytes.next()?.to_ascii_uppercase() - b'A'))?;
-    let second = char::from_u32(0x1F1E6 + u32::from(bytes.next()?.to_ascii_uppercase() - b'A'))?;
-    let mut flag = String::with_capacity(8);
-    flag.push(first);
-    flag.push(second);
-    Some(flag)
-}
-
 fn egress_location_icon(entry: &PublicIpAddressInfo) -> Node {
-    if !cfg!(target_os = "windows") {
-        if let Some(flag) = entry.country_code.as_deref().and_then(country_flag_emoji) {
-            return text(flag, TextStyle::Caption, Tone::Default);
-        }
+    let svg = entry.flag_svg.clone().map(Image);
+    if entry.flag_emoji.is_some() || svg.is_some() {
+        flag(entry.flag_emoji.clone(), svg)
+    } else {
+        symbol(Icon::Globe, Tone::Muted)
     }
-    symbol(Icon::Globe, Tone::Muted)
 }
 
 fn family_egress_block(
@@ -928,6 +914,8 @@ mod tests {
             region: Some("Hong Kong".into()),
             country: Some("Hong Kong".into()),
             country_code: Some("HK".into()),
+            flag_emoji: Some("🇭🇰".into()),
+            flag_svg: Some(std::sync::Arc::from(b"<svg/>".as_slice())),
         };
         let v6 = PublicIpAddressInfo {
             ip: "2001:db8::9".into(),
@@ -938,12 +926,19 @@ mod tests {
             region: Some("Tokyo".into()),
             country: Some("Japan".into()),
             country_code: Some("JP".into()),
+            flag_emoji: None,
+            flag_svg: None,
         };
         assert_eq!(location(&v4), "Hong Kong");
         assert_eq!(provider(&v4), "Example / AS64500");
-        assert_eq!(country_flag_emoji("HK").as_deref(), Some("🇭🇰"));
-        assert_eq!(country_flag_emoji("jp").as_deref(), Some("🇯🇵"));
-        assert_eq!(country_flag_emoji("HKG"), None);
+        assert!(matches!(
+            egress_location_icon(&v4).kind,
+            crate::node::Kind::Flag(_)
+        ));
+        assert!(matches!(
+            egress_location_icon(&v6).kind,
+            crate::node::Kind::Symbol(_)
+        ));
         assert_eq!(location(&v6), "Tokyo, Japan");
         assert_eq!(provider(&v6), "IIJ / AS2497");
     }
