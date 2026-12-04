@@ -8,16 +8,16 @@ use windows_core::{EventRevoker, Interface, Result};
 
 use egrio_ui::backend::Event;
 use egrio_ui::node::{
-    Axis, Badge, Button, ButtonKey, CrossAlign, Flag, Group, Icon, Segmented, Select, SettingRow,
-    Switch, Symbol, Text, TextField, TextStyle, Tone,
+    Axis, Badge, Button, ButtonKey, CrossAlign, Group, Segmented, Select, SettingRow, Switch,
+    Symbol, Text, TextField, TextStyle, Tone,
 };
 
 use super::{quietly, Decor, Layout, Part};
 use crate::windows::bindings::{
     Border, ColumnDefinition, ComboBox, FontIcon, Grid, HorizontalAlignment, IContentControl,
-    IControl, IItemsControl, IPanel, ISelector, IUIElement, Image, ImageSource, Orientation,
-    ProgressRing, SelectorBar, SelectorBarItem, StackPanel, TextBlock, TextBox, TextTrimming,
-    TextWrapping, Thickness, ToggleSwitch, UIElement, VerticalAlignment, Visibility,
+    IControl, IItemsControl, IPanel, ISelector, IUIElement, Orientation, ProgressRing, SelectorBar,
+    SelectorBarItem, StackPanel, TextBlock, TextBox, TextTrimming, TextWrapping, Thickness,
+    ToggleSwitch, UIElement, VerticalAlignment, Visibility,
 };
 use crate::windows::xaml::{self, Element};
 
@@ -43,15 +43,6 @@ const SEGMENT_BOTTOM: f64 = 5.0;
 /// and Off text: a column of a fixed width (`DefaultToggleSwitchStyle`),
 /// there even when the switch has no such text.
 pub(super) const SWITCH_TEXT_GAP: f64 = 12.0;
-
-const FLAG_WIDTH: f64 = 16.0;
-const FLAG_HEIGHT: f64 = 12.0;
-
-pub struct FlagParts {
-    pub(super) root: Grid,
-    image: Image,
-    fallback: FontIcon,
-}
 
 pub struct ButtonParts {
     pub button: crate::windows::bindings::Button,
@@ -168,69 +159,6 @@ pub fn style_badge(surface: &Border, label: &TextBlock, badge: &Badge) -> Result
 pub(super) fn style_symbol(icon: &FontIcon, symbol: &Symbol) -> Result<()> {
     icon.fe().SetStyle(&xaml::icon_style(symbol.tone, 16.0)?)?;
     icon.SetGlyph(xaml::glyph(symbol.icon))
-}
-
-pub(super) fn flag_view(flag: &Flag) -> Result<FlagParts> {
-    let root = Grid::new()?;
-    root.fe().SetVerticalAlignment(VerticalAlignment::Center)?;
-
-    let image = Image::new()?;
-    image.fe().SetWidth(FLAG_WIDTH)?;
-    image.fe().SetHeight(FLAG_HEIGHT)?;
-    image.fe().SetVerticalAlignment(VerticalAlignment::Center)?;
-
-    let fallback = FontIcon::new()?;
-    style_symbol(
-        &fallback,
-        &Symbol {
-            icon: Icon::Globe,
-            tone: Tone::Muted,
-        },
-    )?;
-
-    let children = root.panel().Children()?;
-    children.Append(&image.cast::<UIElement>()?)?;
-    children.Append(&fallback.cast::<UIElement>()?)?;
-
-    let parts = FlagParts {
-        root,
-        image,
-        fallback,
-    };
-    style_flag(&parts, flag)?;
-    Ok(parts)
-}
-
-pub(super) fn style_flag(parts: &FlagParts, flag: &Flag) -> Result<()> {
-    let show_svg = match &flag.svg {
-        Some(svg) => {
-            let image = parts.image.downgrade()?;
-            let fallback = parts.fallback.downgrade()?;
-            match crate::windows::images::flag_svg(svg, FLAG_WIDTH, FLAG_HEIGHT, move || {
-                if let (Some(image), Some(fallback)) = (image.upgrade(), fallback.upgrade()) {
-                    let _ = image.ui().SetVisibility(Visibility::Collapsed);
-                    let _ = fallback.ui().SetVisibility(Visibility::Visible);
-                }
-            }) {
-                Ok(Some(source)) => {
-                    parts.image.SetSource(&source.cast::<ImageSource>()?)?;
-                    true
-                }
-                _ => false,
-            }
-        }
-        None => false,
-    };
-    parts.image.ui().SetVisibility(if show_svg {
-        Visibility::Visible
-    } else {
-        Visibility::Collapsed
-    })?;
-    parts.fallback.ui().SetVisibility(if show_svg {
-        Visibility::Collapsed
-    } else {
-        Visibility::Visible
-    })
 }
 
 /// A button's content: the icon and the label in a line, and the ring over

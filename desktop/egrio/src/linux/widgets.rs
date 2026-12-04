@@ -19,8 +19,8 @@ use gtk::glib;
 
 use egrio_ui::backend::{Event, UiEvent};
 use egrio_ui::node::{
-    Attrs, Axis, Badge, Button, ButtonKey, Card, CrossAlign, Fact, Facts, Field, Fields, Flag,
-    Group, Icon, Kind, Placeholder, Popover, Segmented, Select, SettingRow, Switch, Symbol, Text,
+    Attrs, Axis, Badge, Button, ButtonKey, Card, CrossAlign, Fact, Facts, Field, Fields, Group,
+    Icon, Kind, Placeholder, Popover, Segmented, Select, SettingRow, Switch, Symbol, Text,
     TextField, TextStyle, Tone,
 };
 use egrio_ui::reconcile::{Mounted, NodeId, Patch};
@@ -73,10 +73,6 @@ enum Part {
     },
     Badge(gtk::Label),
     Symbol(gtk::Image),
-    Flag {
-        emoji: gtk::Label,
-        globe: gtk::Image,
-    },
     Button(ButtonParts),
     Segmented(SegmentedParts),
     Switch {
@@ -415,15 +411,6 @@ impl Surface {
                 style_symbol(&image, symbol);
                 (image.clone().upcast(), Part::Symbol(image))
             }
-            Kind::Flag(flag) => {
-                let holder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                let emoji = style::label("", TextStyle::Caption, Tone::Default);
-                let globe = style::image(Icon::Globe, Tone::Muted, 16);
-                holder.append(&emoji);
-                holder.append(&globe);
-                style_flag(&emoji, &globe, flag);
-                (holder.upcast(), Part::Flag { emoji, globe })
-            }
             Kind::Button(button) => {
                 let parts = button_parts(button);
                 parts
@@ -593,7 +580,6 @@ impl Surface {
                 }
                 (Part::Badge(label), Kind::Badge(badge)) => style_badge(label, badge),
                 (Part::Symbol(image), Kind::Symbol(symbol)) => style_symbol(image, symbol),
-                (Part::Flag { emoji, globe }, Kind::Flag(flag)) => style_flag(emoji, globe, flag),
                 (Part::Button(parts), Kind::Button(button)) => {
                     parts.key = button.key;
                     parts.title = button.label.clone();
@@ -966,10 +952,7 @@ fn control_usable(part: &Part) -> Option<bool> {
 /// Controls GTK draws stretched when they get more room than they need,
 /// which keep their own size across a stack instead.
 fn keeps_natural_size(part: &Part) -> bool {
-    matches!(
-        part,
-        Part::Switch { .. } | Part::Badge(_) | Part::Symbol(_) | Part::Flag { .. }
-    )
+    matches!(part, Part::Switch { .. } | Part::Badge(_) | Part::Symbol(_))
 }
 
 fn orientation(axis: Axis) -> gtk::Orientation {
@@ -1081,20 +1064,6 @@ pub fn style_badge(label: &gtk::Label, badge: &Badge) {
 fn style_symbol(image: &gtk::Image, symbol: &Symbol) {
     image.set_icon_name(Some(style::icon_name(symbol.icon)));
     style::set_tone(image, symbol.tone);
-}
-
-fn style_flag(emoji: &gtk::Label, globe: &gtk::Image, flag: &Flag) {
-    match &flag.emoji {
-        Some(value) if !value.is_empty() => {
-            emoji.set_text(value);
-            emoji.set_visible(true);
-            globe.set_visible(false);
-        }
-        _ => {
-            emoji.set_visible(false);
-            globe.set_visible(true);
-        }
-    }
 }
 
 fn button_parts(props: &Button) -> ButtonParts {

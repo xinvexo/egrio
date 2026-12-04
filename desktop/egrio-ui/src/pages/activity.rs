@@ -23,10 +23,10 @@ use crate::format;
 use crate::latency::{milliseconds_text, milliseconds_tone};
 use crate::msg::{ActivityMsg, Msg};
 use crate::node::{
-    badge, button, caption, card, chart as chart_node, column, flag, heading, icon_button, row,
+    badge, button, caption, card, chart as chart_node, column, heading, icon_button, row,
     segmented, separator, spacer, stack, symbol, table, text, Axis, ButtonStyle, Cell, Chart,
-    Column, ColumnAlign, ColumnWidth, CrossAlign, Handler, Icon, Image, Node, Row, Selection,
-    Table, TextStyle, Tone,
+    Column, ColumnAlign, ColumnWidth, CrossAlign, Handler, Icon, Node, Row, Selection, Table,
+    TextStyle, Tone,
 };
 use crate::runtime::egress::is_terminal_outbound;
 use crate::state::{GroupBy, Remote, Section, State};
@@ -622,13 +622,30 @@ fn provider(info: &PublicIpAddressInfo) -> String {
     }
 }
 
-fn egress_location_icon(entry: &PublicIpAddressInfo) -> Node {
-    let svg = entry.flag_svg.clone().map(Image);
-    if entry.flag_emoji.is_some() || svg.is_some() {
-        flag(entry.flag_emoji.clone(), svg)
-    } else {
-        symbol(Icon::Globe, Tone::Muted)
+fn country_flag_emoji(code: &str) -> Option<String> {
+    let trimmed = code.trim();
+    if trimmed.len() != 2 || !trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
     }
+    let mut bytes = trimmed.bytes();
+    let first = char::from_u32(0x1F1E6 + u32::from(bytes.next()?.to_ascii_uppercase() - b'A'))?;
+    let second = char::from_u32(0x1F1E6 + u32::from(bytes.next()?.to_ascii_uppercase() - b'A'))?;
+    let mut flag = String::with_capacity(8);
+    flag.push(first);
+    flag.push(second);
+    Some(flag)
+}
+
+fn egress_meta_line(entry: &PublicIpAddressInfo, show_icon: bool) -> Node {
+    let meta = format!("{}  |  {}", location(entry), provider(entry));
+    if !show_icon {
+        return caption(meta);
+    }
+    let icon = match entry.country_code.as_deref().and_then(country_flag_emoji) {
+        Some(flag) => text(flag, TextStyle::Caption, Tone::Default),
+        None => symbol(Icon::Globe, Tone::Muted),
+    };
+    row(5.0, vec![icon, caption(meta)])
 }
 
 fn family_egress_block(
@@ -640,24 +657,21 @@ fn family_egress_block(
     text_set: Text,
 ) -> Node {
     match info {
-        Some(entry) => {
-            let meta = format!("{}  |  {}", location(entry), provider(entry));
-            column(
-                2.0,
-                vec![
-                    row(
-                        6.0,
-                        vec![
-                            badge(family_label, Tone::Muted),
-                            text(entry.ip.clone(), TextStyle::Mono, Tone::Default),
-                            spacer(),
-                            copy_button(state, slot, &entry.ip, text_set),
-                        ],
-                    ),
-                    row(5.0, vec![egress_location_icon(entry), caption(meta)]),
-                ],
-            )
-        }
+        Some(entry) => column(
+            2.0,
+            vec![
+                row(
+                    6.0,
+                    vec![
+                        badge(family_label, Tone::Muted),
+                        text(entry.ip.clone(), TextStyle::Mono, Tone::Default),
+                        spacer(),
+                        copy_button(state, slot, &entry.ip, text_set),
+                    ],
+                ),
+                egress_meta_line(entry, !cfg!(target_os = "windows")),
+            ],
+        ),
         None => row(
             6.0,
             vec![badge(family_label, Tone::Faint), caption(empty_label)],
@@ -914,8 +928,6 @@ mod tests {
             region: Some("Hong Kong".into()),
             country: Some("Hong Kong".into()),
             country_code: Some("HK".into()),
-            flag_emoji: Some("🇭🇰".into()),
-            flag_svg: Some(std::sync::Arc::from(b"<svg/>".as_slice())),
         };
         let v6 = PublicIpAddressInfo {
             ip: "2001:db8::9".into(),
@@ -926,19 +938,40 @@ mod tests {
             region: Some("Tokyo".into()),
             country: Some("Japan".into()),
             country_code: Some("JP".into()),
-            flag_emoji: None,
-            flag_svg: None,
+        };
+        let unknown = PublicIpAddressInfo {
+            country_code: None,
+            ..v6.clone()
         };
         assert_eq!(location(&v4), "Hong Kong");
         assert_eq!(provider(&v4), "Example / AS64500");
-        assert!(matches!(
-            egress_location_icon(&v4).kind,
-            crate::node::Kind::Flag(_)
-        ));
-        assert!(matches!(
-            egress_location_icon(&v6).kind,
-            crate::node::Kind::Symbol(_)
-        ));
+        assert_eq!(country_flag_emoji("HK").as_deref(), Some("🇭🇰"));
+        assert_eq!(country_flag_emoji("jp").as_deref(), Some("🇯🇵"));
+        assert_eq!(country_flag_emoji("HKG"), None);
+        assert_eq!(
+            egress_meta_line(&v4, false),
+            caption("Hong Kong  |  Example / AS64500")
+        );
+        assert_eq!(
+            egress_meta_line(&v4, true),
+            row(
+                5.0,
+                vec![
+                    text("🇭🇰", TextStyle::Caption, Tone::Default),
+                    caption("Hong Kong  |  Example / AS64500"),
+                ],
+            )
+        );
+        assert_eq!(
+            egress_meta_line(&unknown, true),
+            row(
+                5.0,
+                vec![
+                    symbol(Icon::Globe, Tone::Muted),
+                    caption("Tokyo, Japan  |  IIJ / AS2497"),
+                ],
+            )
+        );
         assert_eq!(location(&v6), "Tokyo, Japan");
         assert_eq!(provider(&v6), "IIJ / AS2497");
     }

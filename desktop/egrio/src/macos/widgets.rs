@@ -21,8 +21,8 @@ use objc2_foundation::{NSArray, NSEdgeInsets, NSString};
 
 use egrio_ui::backend::{Event, UiEvent};
 use egrio_ui::node::{
-    Attrs, Axis, Badge, CrossAlign, Fact, Facts, Field, Fields, Flag, Group, Icon, Kind, Padding,
-    Placeholder, Segmented, Select, SettingRow, Switch, Symbol, Text, TextStyle, Tone,
+    Attrs, Axis, Badge, CrossAlign, Fact, Facts, Field, Fields, Group, Kind, Padding, Placeholder,
+    Segmented, Select, SettingRow, Switch, Symbol, Text, TextStyle,
 };
 use egrio_ui::reconcile::{Mounted, NodeId, Patch};
 
@@ -153,10 +153,6 @@ enum Part {
         surface: Retained<NSBox>,
     },
     Symbol(Retained<NSImageView>),
-    Flag {
-        emoji: Retained<NSTextField>,
-        globe: Retained<NSImageView>,
-    },
     Button {
         button: Retained<NSButton>,
         _target: Retained<ActionTarget>,
@@ -482,10 +478,6 @@ impl Surface {
                 let image = symbol_view(mtm, symbol);
                 (into_view(&image), Part::Symbol(image))
             }
-            Kind::Flag(flag) => {
-                let (holder, emoji, globe) = flag_view(mtm, flag);
-                (into_view(&holder), Part::Flag { emoji, globe })
-            }
             Kind::Button(button) => {
                 let post = self.post;
                 let target = ActionTarget::new(mtm, move |_| {
@@ -705,7 +697,6 @@ impl Surface {
                 style_badge(label, surface, badge)
             }
             (Part::Symbol(image), Kind::Symbol(symbol)) => style_symbol(image, symbol),
-            (Part::Flag { emoji, globe }, Kind::Flag(flag)) => style_flag(emoji, globe, flag),
             (Part::Button { button, .. }, Kind::Button(props)) => style_button(button, props),
             (Part::Segmented { control, props, .. }, Kind::Segmented(new)) => {
                 style_segmented(control, new);
@@ -1499,47 +1490,6 @@ fn symbol_view(mtm: MainThreadMarker, symbol: &Symbol) -> Retained<NSImageView> 
     view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
     style_symbol(&view, symbol);
     view
-}
-
-fn flag_view(
-    mtm: MainThreadMarker,
-    flag: &Flag,
-) -> (
-    Retained<NSStackView>,
-    Retained<NSTextField>,
-    Retained<NSImageView>,
-) {
-    let holder = new_stack(mtm, Axis::Horizontal, 0.0, CrossAlign::Center, NO_INSETS);
-    holder.setDetachesHiddenViews(true);
-    holder
-        .setContentHuggingPriority_forOrientation(KEEP, NSLayoutConstraintOrientation::Horizontal);
-    let emoji = label(mtm, "");
-    emoji.setFont(Some(&style::font(TextStyle::Caption)));
-    let globe = symbol_view(
-        mtm,
-        &Symbol {
-            icon: Icon::Globe,
-            tone: Tone::Muted,
-        },
-    );
-    holder.addArrangedSubview(&emoji);
-    holder.addArrangedSubview(&globe);
-    style_flag(&emoji, &globe, flag);
-    (holder, emoji, globe)
-}
-
-fn style_flag(emoji: &NSTextField, globe: &NSImageView, flag: &Flag) {
-    match &flag.emoji {
-        Some(value) if !value.is_empty() => {
-            emoji.setStringValue(&NSString::from_str(value));
-            emoji.setHidden(false);
-            globe.setHidden(true);
-        }
-        _ => {
-            emoji.setHidden(true);
-            globe.setHidden(false);
-        }
-    }
 }
 
 fn style_symbol(view: &NSImageView, symbol: &Symbol) {

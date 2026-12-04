@@ -2,7 +2,6 @@
 //! Core's traffic leaves from, and a node's latency.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -24,16 +23,10 @@ const PUBLIC_IP_INFO_ENDPOINT: &str = "https://ipwho.is/";
 /// Hard cap on public IP / GeoIP lookup bodies so a hostile exit or captive
 /// portal cannot stream megabytes into the desktop process.
 const MAX_PROBE_RESPONSE_BYTES: u64 = 16 * 1024;
-const MAX_FLAG_SVG_BYTES: u64 = 256 * 1024;
 const PROBE_BOUNDS: Bounds = Bounds {
     size: MAX_PROBE_RESPONSE_BYTES,
     total: Duration::from_secs(8),
     idle: Duration::from_secs(8),
-};
-const FLAG_BOUNDS: Bounds = Bounds {
-    size: MAX_FLAG_SVG_BYTES,
-    total: Duration::from_secs(6),
-    idle: Duration::from_secs(6),
 };
 
 /// The public addresses the Core's traffic leaves from: one for each
@@ -56,14 +49,6 @@ pub struct PublicIpAddressInfo {
     pub region: Option<String>,
     pub country: Option<String>,
     pub country_code: Option<String>,
-    pub flag_emoji: Option<String>,
-    pub flag_svg: Option<Arc<[u8]>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct IpWhoIsFlag {
-    img: Option<String>,
-    emoji: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -82,7 +67,6 @@ struct IpWhoIsResponse {
     region: Option<String>,
     country: Option<String>,
     country_code: Option<String>,
-    flag: Option<IpWhoIsFlag>,
     connection: Option<IpWhoIsConnection>,
 }
 
@@ -91,9 +75,6 @@ struct PublicIpProbeEndpoints<'a> {
     ipv4: &'a [&'a str],
     ipv6: &'a [&'a str],
     info: Option<&'a str>,
-    /// Windows lacks country-flag glyphs in `Segoe UI Emoji`, so it fetches
-    /// `flag.img` (`cdn.ipwhois.io/flags/<code>.svg`) for `SvgImageSource`.
-    fetch_flag_svg: bool,
 }
 
 impl Default for PublicIpProbeEndpoints<'static> {
@@ -102,7 +83,6 @@ impl Default for PublicIpProbeEndpoints<'static> {
             ipv4: IPV4_ADDRESS_ENDPOINTS,
             ipv6: IPV6_ADDRESS_ENDPOINTS,
             info: Some(PUBLIC_IP_INFO_ENDPOINT),
-            fetch_flag_svg: cfg!(windows),
         }
     }
 }
@@ -132,20 +112,8 @@ async fn get_public_ip_info_with(
     endpoints: PublicIpProbeEndpoints<'_>,
 ) -> PublicIpInfo {
     let (ipv4, ipv6) = tokio::join!(
-        probe_address_family(
-            downloader,
-            endpoints.ipv4,
-            endpoints.info,
-            endpoints.fetch_flag_svg,
-            false
-        ),
-        probe_address_family(
-            downloader,
-            endpoints.ipv6,
-            endpoints.info,
-            endpoints.fetch_flag_svg,
-            true
-        ),
+        probe_address_family(downloader, endpoints.ipv4, endpoints.info, false),
+        probe_address_family(downloader, endpoints.ipv6, endpoints.info, true),
     );
     PublicIpInfo { ipv4, ipv6 }
 }
@@ -158,7 +126,6 @@ async fn probe_address_family(
     downloader: &Downloader,
     address_endpoints: &[&str],
     info_endpoint: Option<&str>,
-    fetch_flag_svg: bool,
     expect_ipv6: bool,
 ) -> Option<PublicIpAddressInfo> {
     for endpoint in address_endpoints {
@@ -171,17 +138,7 @@ async fn probe_address_family(
                         .ok(),
                     None => None,
                 };
-                let flag_svg = match (
-                    fetch_flag_svg,
-                    metadata
-                        .as_ref()
-                        .and_then(|meta| meta.flag.as_ref())
-                        .and_then(|flag| flag.img.as_deref()),
-                ) {
-                    (true, Some(url)) => public_flag_svg(downloader, url).await,
-                    _ => None,
-                };
-                return Some(address_info(ip, metadata, flag_svg));
+                return Some(address_info(ip, metadata));
             }
             Err(error) => log::debug!(target: "egress", "{endpoint}: {error}"),
         }
@@ -223,20 +180,6 @@ async fn public_ip_metadata(downloader: &Downloader, url: &str) -> Result<IpWhoI
     Ok(metadata)
 }
 
-async fn public_flag_svg(downloader: &Downloader, url: &str) -> Option<Arc<[u8]>> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    match downloader.bytes(trimmed, FLAG_BOUNDS).await {
-        Ok(bytes) => normalize_svg_for_display(&bytes),
-        Err(error) => {
-            log::debug!(target: "egress", "{trimmed}: {error}");
-            None
-        }
-    }
-}
-
 fn normalize_country_code(raw: Option<String>) -> Option<String> {
     let trimmed = raw?;
     let code = trimmed.trim();
@@ -244,116 +187,10 @@ fn normalize_country_code(raw: Option<String>) -> Option<String> {
         .then(|| code.to_ascii_uppercase())
 }
 
-fn country_flag_emoji(code: &str) -> Option<String> {
-    let [first, second] = code.trim().as_bytes() else {
-        return None;
-    };
-    if !first.is_ascii_alphabetic() || !second.is_ascii_alphabetic() {
-        return None;
-    }
-    let a = char::from_u32(0x1F1E6 + u32::from(first.to_ascii_uppercase() - b'A'))?;
-    let b = char::from_u32(0x1F1E6 + u32::from(second.to_ascii_uppercase() - b'A'))?;
-    let mut out = String::with_capacity(8);
-    out.push(a);
-    out.push(b);
-    Some(out)
-}
-
-fn normalize_flag_emoji(raw: Option<String>, country_code: Option<&str>) -> Option<String> {
-    if let Some(raw) = raw {
-        let trimmed = raw.trim();
-        let mut chars = trimmed.chars();
-        if let (Some(a), Some(b), None) = (chars.next(), chars.next(), chars.next()) {
-            if ('\u{1F1E6}'..='\u{1F1FF}').contains(&a) && ('\u{1F1E6}'..='\u{1F1FF}').contains(&b)
-            {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    country_code.and_then(country_flag_emoji)
-}
-
-/// Validates an SVG document and injects `viewBox="0 0 <width> <height>"` when
-/// `<svg>` carries numeric `width`/`height` without a `viewBox` (as
-/// `cdn.ipwhois.io/flags/*.svg` does), so Direct2D / `SvgImageSource` scales
-/// the full canvas instead of clipping its top-left corner.
-fn normalize_svg_for_display(raw: &[u8]) -> Option<Arc<[u8]>> {
-    let text = std::str::from_utf8(raw).ok()?;
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("<script") {
-        return None;
-    }
-    let svg_start = lower.find("<svg")?;
-    let after_name = lower.as_bytes().get(svg_start + 4).copied()?;
-    if !after_name.is_ascii_whitespace() && after_name != b'>' && after_name != b'/' {
-        return None;
-    }
-    let tag_len = text[svg_start..].find('>')?;
-    let tag_end = svg_start + tag_len;
-    let open_tag = &text[svg_start..=tag_end];
-    if lower[svg_start..=tag_end].contains("viewbox=") {
-        return Some(Arc::from(raw));
-    }
-    let (Some(width), Some(height)) = (
-        svg_dimension_attr(open_tag, "width"),
-        svg_dimension_attr(open_tag, "height"),
-    ) else {
-        return Some(Arc::from(raw));
-    };
-    let insert_at = if text.as_bytes()[..tag_end].ends_with(b"/") {
-        tag_end - 1
-    } else {
-        tag_end
-    };
-    let mut normalized = String::with_capacity(text.len() + 32);
-    normalized.push_str(&text[..insert_at]);
-    normalized.push_str(&format!(" viewBox=\"0 0 {width} {height}\""));
-    normalized.push_str(&text[insert_at..]);
-    Some(Arc::from(normalized.into_bytes()))
-}
-
-fn svg_dimension_attr<'a>(open_tag: &'a str, name: &str) -> Option<&'a str> {
-    let lower = open_tag.to_ascii_lowercase();
-    let mut offset = 0;
-    while let Some(pos) = lower[offset..].find(name) {
-        let idx = offset + pos;
-        offset = idx + name.len();
-        let prev_ok = idx > 0 && lower.as_bytes()[idx - 1].is_ascii_whitespace();
-        if !prev_ok {
-            continue;
-        }
-        let rest = open_tag[offset..].trim_start();
-        let Some(rest) = rest.strip_prefix('=') else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let quote = rest.as_bytes().first().copied()?;
-        if quote != b'"' && quote != b'\'' {
-            continue;
-        }
-        let end = rest[1..].find(quote as char)?;
-        let val = rest[1..1 + end].trim();
-        let num = val.strip_suffix("px").unwrap_or(val).trim();
-        if !num.is_empty() && num.parse::<f64>().is_ok_and(|v| v > 0.0 && v.is_finite()) {
-            return Some(num);
-        }
-    }
-    None
-}
-
 /// The address with its metadata; alone when the lookup gave none.
-fn address_info(
-    ip: IpAddr,
-    metadata: Option<IpWhoIsResponse>,
-    flag_svg: Option<Arc<[u8]>>,
-) -> PublicIpAddressInfo {
+fn address_info(ip: IpAddr, metadata: Option<IpWhoIsResponse>) -> PublicIpAddressInfo {
     let metadata = metadata.unwrap_or_default();
     let connection = metadata.connection.unwrap_or_default();
-    let country_code = normalize_country_code(metadata.country_code);
-    let flag_emoji = normalize_flag_emoji(
-        metadata.flag.and_then(|flag| flag.emoji),
-        country_code.as_deref(),
-    );
     PublicIpAddressInfo {
         ip: ip.to_string(),
         isp: connection.isp,
@@ -362,9 +199,7 @@ fn address_info(
         city: metadata.city,
         region: metadata.region,
         country: metadata.country,
-        country_code,
-        flag_emoji,
-        flag_svg,
+        country_code: normalize_country_code(metadata.country_code),
     }
 }
 
@@ -396,7 +231,6 @@ mod tests {
             ipv4: &["http://probe.invalid/v4"],
             ipv6: &["http://probe.invalid/v6"],
             info,
-            fetch_flag_svg: false,
         }
     }
 
@@ -467,7 +301,6 @@ mod tests {
                 ],
                 ipv6: &["http://probe.invalid/v6"],
                 info: None,
-                fetch_flag_svg: false,
             },
         )
         .await;
@@ -507,31 +340,16 @@ mod tests {
             (
                 "http://probe.invalid/info/198.51.100.4",
                 200,
-                r#"{"success":true,"city":"Example City","region":"Example Region","country":"Example Country","country_code":"hk","flag":{"img":"http://probe.invalid/flags/hk.svg","emoji":"🇭🇰"},"connection":{"asn":64512,"isp":"Example ISP","org":"Example Org"}}"#,
-            ),
-            (
-                "http://probe.invalid/flags/hk.svg",
-                200,
-                r##"<svg xmlns="http://www.w3.org/2000/svg" height="480" width="640"><rect width="640" height="480" fill="#ba0000"/></svg>"##,
+                r#"{"success":true,"city":"Example City","region":"Example Region","country":"Example Country","country_code":"hk","connection":{"asn":64512,"isp":"Example ISP","org":"Example Org"}}"#,
             ),
         ])
         .await;
         let client = public_ip_client(&listen_addr.to_string()).expect("probe client");
 
-        let info = get_public_ip_info_with(
-            &client,
-            PublicIpProbeEndpoints {
-                fetch_flag_svg: true,
-                ..endpoints(Some("http://probe.invalid/info/"))
-            },
-        )
-        .await;
+        let info =
+            get_public_ip_info_with(&client, endpoints(Some("http://probe.invalid/info/"))).await;
         server.await.expect("mock proxy task");
 
-        let expected_svg: Arc<[u8]> = Arc::from(
-            br##"<svg xmlns="http://www.w3.org/2000/svg" height="480" width="640" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ba0000"/></svg>"##
-                .as_slice(),
-        );
         assert_eq!(
             info.ipv4,
             Some(PublicIpAddressInfo {
@@ -543,22 +361,8 @@ mod tests {
                 region: Some("Example Region".into()),
                 country: Some("Example Country".into()),
                 country_code: Some("HK".into()),
-                flag_emoji: Some("🇭🇰".into()),
-                flag_svg: Some(expected_svg),
             })
         );
-    }
-
-    #[test]
-    fn svg_display_normalizer_injects_viewbox_and_rejects_non_svg() {
-        let existing =
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48"><path/></svg>"#;
-        assert_eq!(
-            normalize_svg_for_display(existing).as_deref(),
-            Some(existing.as_slice())
-        );
-        assert!(normalize_svg_for_display(b"<html>404 Not Found</html>").is_none());
-        assert!(normalize_svg_for_display(b"<svg><script>alert(1)</script></svg>").is_none());
     }
 
     #[tokio::test]
@@ -582,7 +386,7 @@ mod tests {
 
             assert_eq!(
                 info.ipv4,
-                Some(address_info("198.51.100.4".parse().unwrap(), None, None)),
+                Some(address_info("198.51.100.4".parse().unwrap(), None)),
                 "{body}"
             );
         }
@@ -676,7 +480,6 @@ mod tests {
                 ],
                 ipv6: &[],
                 info: None,
-                fetch_flag_svg: false,
             },
         )
         .await;

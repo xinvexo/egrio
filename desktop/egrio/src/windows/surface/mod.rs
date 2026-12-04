@@ -42,10 +42,10 @@ pub use controls::{
 pub use layout::natural_width;
 
 use controls::{
-    apply_text, button_view, container, flag_view, group_view, search_box, segmented_bar,
-    selected_index, setting_row_view, style_button, style_card, style_flag, style_group,
-    style_segmented, style_select, style_setting_row, style_switch, style_symbol,
-    sync_segmented_items, text_input, FlagParts, SWITCH_TEXT_GAP,
+    apply_text, button_view, container, group_view, search_box, segmented_bar, selected_index,
+    setting_row_view, style_button, style_card, style_group, style_segmented, style_select,
+    style_setting_row, style_switch, style_symbol, sync_segmented_items, text_input,
+    SWITCH_TEXT_GAP,
 };
 use details::{fill_facts, fill_fields, fill_placeholder, FactsParts, FieldsParts};
 use layout::DirtyLayout;
@@ -98,7 +98,6 @@ enum Part {
         label: TextBlock,
     },
     Symbol(FontIcon),
-    Flag(FlagParts),
     Button(ButtonParts),
     Segmented {
         bar: SelectorBar,
@@ -237,7 +236,6 @@ impl Surface {
             Part::Single(SingleHost::Popover(_)) => Control::Other("Popover"),
             Part::Badge { .. } => Control::Other("Badge"),
             Part::Symbol(_) => Control::Other("Symbol"),
-            Part::Flag(_) => Control::Other("Flag"),
             Part::Composite { .. } | Part::Facts(_) | Part::Fields(_) => Control::Composite {
                 id,
                 element: &native.element,
@@ -553,10 +551,6 @@ impl Surface {
                 style_symbol(&icon, symbol)?;
                 leaf(&icon, Part::Symbol(icon.clone()))?
             }
-            Kind::Flag(flag) => {
-                let parts = flag_view(flag)?;
-                leaf(&parts.root.clone(), Part::Flag(parts))?
-            }
             Kind::Button(button) => {
                 let parts = button_view(button)?;
                 let click = parts
@@ -848,7 +842,6 @@ impl Surface {
                     style_badge(surface, label, badge)?
                 }
                 (Part::Symbol(icon), Kind::Symbol(symbol)) => style_symbol(icon, symbol)?,
-                (Part::Flag(parts), Kind::Flag(flag)) => style_flag(parts, flag)?,
                 (Part::Button(parts), Kind::Button(button)) => {
                     style_button(parts, button)?;
                     if parts.key != button.key {

@@ -91,9 +91,6 @@ pub enum Kind {
     Badge(Badge),
     /// A symbol in a tone.
     Symbol(Symbol),
-    /// A country or region flag from an egress lookup (`emoji` on macOS/Linux,
-    /// vector `svg` on Windows, falling back to [`Icon::Globe`]).
-    Flag(Flag),
     Button(Button),
     Segmented(Segmented),
     /// A line of label and value pairs summing up the content around it.
@@ -240,12 +237,6 @@ pub struct Badge {
 pub struct Symbol {
     pub icon: Icon,
     pub tone: Tone,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Flag {
-    pub emoji: Option<String>,
-    pub svg: Option<Image>,
 }
 
 /// Symbols a component may show; each backend maps them to its platform's
@@ -1476,10 +1467,6 @@ pub fn badge(value: impl Into<String>, tone: Tone) -> Node {
 
 pub fn symbol(icon: Icon, tone: Tone) -> Node {
     Node::leaf(Kind::Symbol(Symbol { icon, tone }))
-}
-
-pub fn flag(emoji: Option<String>, svg: Option<Image>) -> Node {
-    Node::leaf(Kind::Flag(Flag { emoji, svg }))
 }
 
 pub fn button(label: impl Into<String>, style: ButtonStyle) -> ButtonBuilder {
