@@ -375,7 +375,7 @@ fn control(verb: &str, argument: &str) -> Result<(), String> {
             let segmented = widgets
                 .into_iter()
                 .filter(|widget| {
-                    widget.has_css_class("linked")
+                    widget.has_css_class("egrio-segmented")
                         && widget
                             .first_child()
                             .is_some_and(|child| child.is::<gtk::ToggleButton>())

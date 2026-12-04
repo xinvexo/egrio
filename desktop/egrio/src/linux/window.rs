@@ -90,6 +90,7 @@ pub struct MainWindow {
 
 fn toggle(post: Post, action: ToolbarAction) -> Toggle {
     let button = gtk::ToggleButton::new();
+    button.add_css_class("flat");
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     dot.add_css_class("egrio-dot");
@@ -507,6 +508,10 @@ impl MainWindow {
         if open && focus_in_page {
             self.capsule.button().grab_focus();
         }
+    }
+
+    pub fn relayout_drawer(&self) {
+        self.capsule.relayout();
     }
 
     /// The toolbar's controls and the pages' show the interface's values

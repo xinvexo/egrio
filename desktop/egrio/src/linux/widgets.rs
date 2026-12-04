@@ -104,6 +104,9 @@ pub struct ButtonParts {
     icon: gtk::Image,
     spinner: gtk::Spinner,
     label: gtk::Label,
+    /// Whether the button is enabled or actively running work, so a setting
+    /// row stays bright while its button spins.
+    usable: Cell<bool>,
     /// The key that presses it in a dialog.
     key: Option<ButtonKey>,
     /// The label, which names it for assistive technologies; an icon-only
@@ -124,6 +127,7 @@ const SEARCH_WIDTH: i32 = 240;
 /// A text field or search field, which reports every edit.
 pub struct FieldParts {
     field: gtk::Editable,
+    enabled: Cell<bool>,
     /// The text the field last reported, which the interface's value is
     /// compared with before it is written back.
     reported: Rc<RefCell<String>>,
@@ -133,6 +137,7 @@ pub struct FieldParts {
 pub struct PopoverParts {
     button: gtk::MenuButton,
     popover: gtk::Popover,
+    enabled: Cell<bool>,
     icon: gtk::Image,
     label: gtk::Label,
 }
@@ -656,6 +661,9 @@ impl Surface {
                 self.place(parent, id);
             }
         }
+        if let Some(parent) = parent {
+            self.sync_row(parent);
+        }
     }
 
     fn index_in(&self, parent: NodeId, child: NodeId) -> usize {
@@ -721,9 +729,13 @@ impl Surface {
     }
 
     fn detach_child(&mut self, parent: NodeId, child: NodeId) {
-        let Some(outer) = self.nodes.get(&child).map(|native| native.outer.clone()) else {
+        let Some(removed) = self.nodes.get(&child) else {
             return;
         };
+        let outer = removed.outer.clone();
+        if let Part::Select { dropdown, .. } = &removed.part {
+            dropdown.remove_css_class("egrio-row-select");
+        }
         let Some(native) = self.nodes.get_mut(&parent) else {
             return;
         };
@@ -733,7 +745,10 @@ impl Surface {
             Part::Scroll(scroll) => scroll.set_child(None::<&gtk::Widget>),
             Part::Popover(parts) => parts.popover.set_child(None::<&gtk::Widget>),
             Part::Group(group) => group.remove(&outer),
-            Part::Row(row) => row.remove(&outer),
+            Part::Row(row) => {
+                row.remove(&outer);
+                self.sync_row(parent);
+            }
             _ => {}
         }
     }
@@ -768,15 +783,56 @@ impl Surface {
                 for child in &children {
                     row.add_suffix(child);
                 }
-                // A row with only a switch toggles it when clicked.
-                let switch = match children.as_slice() {
-                    [only] => only.clone().downcast::<gtk::Switch>().ok(),
-                    _ => None,
-                };
-                row.set_activatable_widget(switch.as_ref());
+                self.sync_row(parent);
             }
             _ => {}
         }
+    }
+
+    /// Aligns an `AdwActionRow` with its controls: a sole switch or drop-down
+    /// makes the whole row activatable (`AdwSwitchRow` / `AdwComboRow`), a sole
+    /// drop-down sits flat without a button frame, and a row whose interactive
+    /// controls are all disabled dims its title and subtitle with them.
+    fn sync_row(&self, id: NodeId) {
+        let Some(native) = self.nodes.get(&id) else {
+            return;
+        };
+        let Part::Row(row) = &native.part else {
+            return;
+        };
+        let children: Vec<&Native> = native
+            .children
+            .iter()
+            .filter_map(|child| self.nodes.get(child))
+            .collect();
+        for child in &children {
+            if let Part::Select { dropdown, .. } = &child.part {
+                if children.len() == 1 {
+                    dropdown.add_css_class("egrio-row-select");
+                } else {
+                    dropdown.remove_css_class("egrio-row-select");
+                }
+            }
+        }
+        let activatable: Option<gtk::Widget> = match children.as_slice() {
+            [only] => match &only.part {
+                Part::Switch { switch, .. } => Some(switch.clone().upcast()),
+                Part::Select { dropdown, .. } => Some(dropdown.clone().upcast()),
+                _ => None,
+            },
+            _ => None,
+        };
+        row.set_activatable_widget(activatable.as_ref());
+        let mut has_control = false;
+        let mut any_usable = false;
+        for usable in children
+            .iter()
+            .filter_map(|child| control_usable(&child.part))
+        {
+            has_control = true;
+            any_usable |= usable;
+        }
+        row.set_sensitive(!has_control || any_usable);
     }
 
     /// Places every child of a container again, after its layout changed.
@@ -877,6 +933,20 @@ fn wrap(native: &mut Native) {
     let exact = ExactSize::new(&native.widget);
     native.outer = exact.clone().upcast();
     native.exact = Some(exact);
+}
+
+/// Whether an interactive control in a setting row is usable (or actively
+/// running work); display-only parts (`Text`, `Badge`, `Symbol`) return `None`.
+fn control_usable(part: &Part) -> Option<bool> {
+    match part {
+        Part::Button(parts) => Some(parts.usable.get()),
+        Part::Segmented(parts) => Some(parts.props.enabled),
+        Part::Switch { props, .. } => Some(props.enabled),
+        Part::Select { props, .. } => Some(props.enabled),
+        Part::Field(parts) => Some(parts.enabled.get()),
+        Part::Popover(parts) => Some(parts.enabled.get()),
+        _ => None,
+    }
 }
 
 /// Controls GTK draws stretched when they get more room than they need,
@@ -1018,6 +1088,7 @@ fn button_parts(props: &Button) -> ButtonParts {
         icon,
         spinner,
         label,
+        usable: Cell::new(props.enabled || props.busy),
         key: props.key,
         title: props.label.clone(),
     };
@@ -1028,6 +1099,7 @@ fn button_parts(props: &Button) -> ButtonParts {
 fn style_button(parts: &ButtonParts, props: &Button) {
     style::set_button_style(&parts.button, props.style);
     let busy = props.busy;
+    parts.usable.set(props.enabled || busy);
     parts.button.set_sensitive(props.enabled && !busy);
     parts.icon.set_visible(props.icon.is_some());
     if let Some(icon) = props.icon {
@@ -1072,8 +1144,8 @@ fn segmented_parts(
     props: &Segmented,
     node_event: impl Fn(Event) + Clone + 'static,
 ) -> SegmentedParts {
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    line.add_css_class("linked");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+    line.add_css_class("egrio-segmented");
     let mut parts = SegmentedParts {
         line,
         buttons: Vec::new(),
@@ -1277,6 +1349,7 @@ fn field_parts(
     set_if_present(&field, "activates-default", true);
     let parts = FieldParts {
         field: field.clone(),
+        enabled: Cell::new(props.enabled),
         reported: Rc::new(RefCell::new(props.value.clone())),
         quiet: Rc::new(Cell::new(false)),
     };
@@ -1309,6 +1382,7 @@ fn set_if_present(object: &impl IsA<glib::Object>, name: &str, value: impl Into<
 /// composition are never interrupted.
 fn style_field(parts: &FieldParts, props: &TextField) {
     set_if_present(&parts.field, "placeholder-text", props.placeholder.as_str());
+    parts.enabled.set(props.enabled);
     parts.field.set_sensitive(props.enabled);
     if *parts.reported.borrow() != props.value {
         *parts.reported.borrow_mut() = props.value.clone();
@@ -1348,6 +1422,7 @@ fn popover_parts(props: &Popover) -> PopoverParts {
     let parts = PopoverParts {
         button,
         popover,
+        enabled: Cell::new(props.enabled),
         icon,
         label,
     };
@@ -1361,6 +1436,7 @@ fn style_popover(parts: &PopoverParts, props: &Popover) {
     if !props.enabled {
         parts.popover.popdown();
     }
+    parts.enabled.set(props.enabled);
     parts.button.set_sensitive(props.enabled);
     parts.label.set_text(&props.label);
     parts.icon.set_visible(props.icon.is_some());

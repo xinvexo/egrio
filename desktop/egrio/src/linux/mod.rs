@@ -176,7 +176,10 @@ impl Backend for LinuxBackend {
         if let Some(window) = self.window.as_mut() {
             match surface {
                 Surface::Content => window.content.apply(patches),
-                Surface::Drawer => window.drawer.apply(patches),
+                Surface::Drawer => {
+                    window.drawer.apply(patches);
+                    window.relayout_drawer();
+                }
                 Surface::Dialog => {
                     if let Some(dialog) = window.dialog.as_ref() {
                         dialog.apply(patches);

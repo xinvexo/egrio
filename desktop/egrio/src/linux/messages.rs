@@ -121,6 +121,7 @@ impl Capsule {
         let surface = gtk::Box::new(gtk::Orientation::Vertical, 0);
         surface.set_widget_name("egrio-drawer");
         surface.add_css_class("egrio-drawer");
+        surface.set_can_target(false);
         let host = gtk::Box::new(gtk::Orientation::Vertical, 0);
         host.set_opacity(0.0);
         let scroller = gtk::ScrolledWindow::new();
@@ -128,6 +129,7 @@ impl Capsule {
         // Neither direction follows the messages, so the scrolled window
         // takes any size and cuts them off; it shows no scroll bars.
         scroller.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+        scroller.set_can_target(false);
         scroller.set_child(Some(&host));
         // Under the capsule, which takes its clicks.
         frame.add_overlay(&surface);
@@ -262,6 +264,31 @@ impl Capsule {
         }
     }
 
+    /// Re-measures the open panel after its message tree was patched (such as
+    /// clearing the record or receiving a new message while open).
+    pub fn relayout(&self) {
+        if self
+            .parts
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|shown| shown.open)
+        {
+            let width = (open_width(&self.parts) - 2.0 * INSET).max(1.0) as i32;
+            if self.growth.state() == adw::AnimationState::Playing {
+                self.parts.host.set_size_request(width, -1);
+                let natural = messages_height(&self.parts.host, width);
+                let room = self.parts.tallest.get() - self.parts.head.get() - INSET;
+                self.parts
+                    .host
+                    .set_size_request(width, f64::from(natural).min(room).max(0.0) as i32);
+            } else {
+                self.parts.host.set_size_request(width, -1);
+            }
+            self.frame.queue_allocate();
+        }
+    }
+
     /// Opens the panel out of the capsule or closes it back into it; while
     /// it moves, its messages keep the open panel's size.
     fn grow(&self, open: bool) {
@@ -287,6 +314,7 @@ impl Capsule {
                 widget.remove_css_class(OPEN);
             }
         }
+        parts.surface.set_can_target(open);
         parts.scroller.set_can_target(open);
         if !parts.surface.is_mapped() {
             self.growth.reset();

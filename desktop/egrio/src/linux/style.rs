@@ -11,7 +11,8 @@ use egrio_ui::node::{ButtonStyle, Icon, TextStyle, Tone};
 
 /// Egrio's own rules on top of libadwaita's stylesheet: the main window's
 /// sidebar on the window's own background with no line between the panes, the
-/// badge, the status dot, the selected card's edge, the message capsule and
+/// setting row's flat combo drop-down, the pill-in-trough segmented switcher,
+/// the badge, the status dot, the selected card's edge, the message capsule and
 /// its surface, which grows into the message panel and is drawn like a
 /// popover, the tiles and their test buttons, the code editor's gutter, which
 /// has the ground of its text, and its completion list, the log's text, whose
@@ -32,6 +33,57 @@ navigation-split-view.egrio-split > .sidebar-pane:backdrop {
 .egrio-title-controls > menubutton > button {
   min-height: 26px;
   padding: 0 8px;
+}
+/* A setting row's sole drop-down sits flat in its activatable row, matching
+   GNOME's AdwComboRow instead of framing a button inside the row. */
+dropdown.egrio-row-select > button,
+dropdown.egrio-row-select > button:hover,
+dropdown.egrio-row-select > button:active,
+dropdown.egrio-row-select > button:checked {
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+  padding-left: 8px;
+  padding-right: 2px;
+}
+/* Segmented switcher: a rounded trough with an elevated active pill, matching
+   AdwToggleGroup / macOS / Windows instead of GTK's flat `.linked` bar. */
+.egrio-segmented {
+  padding: 3px;
+  border-radius: 9px;
+  background-color: alpha(currentColor, 0.08);
+}
+.egrio-segmented:disabled {
+  opacity: 0.5;
+}
+.egrio-segmented > button {
+  min-height: 22px;
+  padding: 3px 12px;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  font-weight: 600;
+  color: alpha(currentColor, 0.72);
+  transition: background-color 150ms ease-out, color 150ms ease-out, box-shadow 150ms ease-out;
+}
+.egrio-segmented > button:disabled {
+  filter: none;
+  box-shadow: none;
+}
+.egrio-segmented > button:hover:not(:checked) {
+  background-color: alpha(currentColor, 0.06);
+  color: currentColor;
+}
+.egrio-segmented > button:active:not(:checked) {
+  background-color: alpha(currentColor, 0.12);
+  color: currentColor;
+}
+.egrio-segmented > button:checked {
+  background-color: @card_bg_color;
+  background-image: image(alpha(white, 0.08));
+  color: currentColor;
+  box-shadow: 0 1px 3px 1px alpha(black, 0.07), 0 2px 6px 2px alpha(black, 0.03),
+    0 0 0 1px alpha(black, 0.04);
 }
 .egrio-faint { opacity: 0.4; }
 .egrio-badge {
