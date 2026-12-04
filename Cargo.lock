@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "egrio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "block2",
  "dispatch2",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aho-corasick",
  "arc-swap",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "egrio-host",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "auto-launch",
  "chrono",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "log",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "egrio-runtime",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-platform-linux"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "egrio-platform",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-platform-macos"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "cc",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-platform-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "egrio-platform",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "serde",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-sdk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "egrio-platform-linux",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egrio-core",
  "egrio-host",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "egrio-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "egrio-core",
@@ -4781,7 +4781,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "comrak",
  "html5gum",

@@ -155,17 +155,37 @@ jobs:
         env:
           # A token for another repository when the release goes there.
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          SOURCE_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           options=(--repo "$EGRIO_RELEASES_REPOSITORY" --title "Egrio $VERSION")
           # The app's update check passes over prereleases.
           case "$VERSION" in *-*) options+=(--prerelease) ;; esac
+          tag_ref=$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}")
+          tag_type=$(printf '%s' "$tag_ref" | jq -r '.object.type')
+          tag_notes=""
+          if [ "$tag_type" = "tag" ]; then
+            tag_sha=$(printf '%s' "$tag_ref" | jq -r '.object.sha')
+            tag_notes=$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.message' | sed '/^-----BEGIN \(PGP\|SSH\) SIGNATURE-----$/,$d')
+          fi
           if [ "$EGRIO_RELEASES_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then
-            options+=(--verify-tag --generate-notes)
+            options+=(--verify-tag)
+            if [ -n "$tag_notes" ]; then
+              printf '%s\n' "$tag_notes" > release-notes.md
+              options+=(--notes-file release-notes.md)
+            else
+              options+=(--generate-notes)
+            fi
           else
             source_url="https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}"
             license_url="https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/LICENSE"
-            options+=(--notes "$(printf 'Egrio %s\n\nSource: %s\nLicense: %s\n' "$VERSION" "$source_url" "$license_url")")
+            footer=$(printf 'Source: %s\nLicense: %s\n' "$source_url" "$license_url")
+            if [ -n "$tag_notes" ]; then
+              printf '%s\n\n%s\n' "$tag_notes" "$footer" > release-notes.md
+            else
+              printf 'Egrio %s\n\n%s\n' "$VERSION" "$footer" > release-notes.md
+            fi
+            options+=(--notes-file release-notes.md)
           fi
           gh release create "$GITHUB_REF_NAME" packages/* --draft "${options[@]}"
           gh release edit "$GITHUB_REF_NAME" --repo "$EGRIO_RELEASES_REPOSITORY" --draft=false
