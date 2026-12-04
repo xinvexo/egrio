@@ -163,11 +163,11 @@ fn parse(body: &str) -> Result<Release, UserError> {
 /// Debian-based Linux. Other systems get none and are pointed at the page.
 fn installer_name(version: &str) -> Option<String> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Some(format!("Egrio_{version}_aarch64.dmg"))
+        Some(format!("egrio_{version}_aarch64.dmg"))
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        Some(format!("Egrio_{version}_x64.dmg"))
+        Some(format!("egrio_{version}_x64.dmg"))
     } else if cfg!(all(windows, target_arch = "x86_64")) {
-        Some(format!("Egrio_{version}_x64-setup.exe"))
+        Some(format!("egrio_{version}_x64-setup.exe"))
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) && debian_like() {
         Some(format!("egrio_{version}_amd64.deb"))
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) && debian_like() {
@@ -392,24 +392,24 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("egrio-updates-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("Egrio_1.2.2_x64.dmg"), b"the last one").unwrap();
+        std::fs::write(directory.join("egrio_1.2.2_x64.dmg"), b"the last one").unwrap();
         let body: Vec<u8> = (0..300_000u32).map(|byte| byte as u8).collect();
         let (downloader, origin, _) =
             serve(vec![response("200 OK", &body), response("200 OK", &body)]).await;
         let installer = Asset {
-            name: "Egrio_1.2.3_x64.dmg".into(),
-            url: format!("{origin}/Egrio_1.2.3_x64.dmg"),
+            name: "egrio_1.2.3_x64.dmg".into(),
+            url: format!("{origin}/egrio_1.2.3_x64.dmg"),
         };
 
         let expected = hex(&Sha256::digest(&body));
         let path = save_installer(&downloader, &installer, &expected, &directory)
             .await
             .unwrap();
-        assert_eq!(path, directory.join("Egrio_1.2.3_x64.dmg"));
+        assert_eq!(path, directory.join("egrio_1.2.3_x64.dmg"));
         assert_eq!(std::fs::read(&path).unwrap(), body);
         assert_eq!(
             names(&directory),
-            ["Egrio_1.2.3_x64.dmg"],
+            ["egrio_1.2.3_x64.dmg"],
             "only the newest download stays"
         );
 
@@ -418,7 +418,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error,
-            UserError::Sha256Mismatch("Egrio_1.2.3_x64.dmg".into())
+            UserError::Sha256Mismatch("egrio_1.2.3_x64.dmg".into())
         );
         assert!(
             names(&directory).is_empty(),
@@ -431,9 +431,9 @@ mod tests {
     fn a_release_names_this_platforms_installer_and_its_checksums() {
         let installer = installer_name("1.2.3");
         let assets: Vec<String> = [
-            "Egrio_1.2.3_aarch64.dmg",
-            "Egrio_1.2.3_x64.dmg",
-            "Egrio_1.2.3_x64-setup.exe",
+            "egrio_1.2.3_aarch64.dmg",
+            "egrio_1.2.3_x64.dmg",
+            "egrio_1.2.3_x64-setup.exe",
             "egrio_1.2.3_amd64.deb",
             "egrio_1.2.3_arm64.deb",
             "SHA256SUMS",
@@ -463,10 +463,10 @@ mod tests {
     fn the_checksum_list_gives_each_file_its_hash() {
         let hash = "a".repeat(64);
         let list = format!(
-            "{hash}  Egrio_1.2.3_x64.dmg\n{}  *egrio_1.2.3_amd64.deb\n",
+            "{hash}  egrio_1.2.3_x64.dmg\n{}  *egrio_1.2.3_amd64.deb\n",
             "B".repeat(64)
         );
-        assert_eq!(expected_sha256(&list, "Egrio_1.2.3_x64.dmg"), Some(hash));
+        assert_eq!(expected_sha256(&list, "egrio_1.2.3_x64.dmg"), Some(hash));
         assert_eq!(
             expected_sha256(&list, "egrio_1.2.3_amd64.deb"),
             Some("b".repeat(64))

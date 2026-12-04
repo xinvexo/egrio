@@ -301,7 +301,7 @@ fn disk_image(release: &Path, app: &Path, target: &str) -> Result<PathBuf, Strin
     run(Command::new("ditto").arg(app).arg(staging.join(APP)))?;
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))
         .map_err(|error| format!("link Applications: {error}"))?;
-    let image = directory.join(format!("Egrio_{}_{arch}.dmg", env!("CARGO_PKG_VERSION")));
+    let image = directory.join(format!("egrio_{}_{arch}.dmg", env!("CARGO_PKG_VERSION")));
     run(Command::new("hdiutil")
         .args(["create", "-volname", "Egrio", "-srcfolder"])
         .arg(&staging)

@@ -1,4 +1,4 @@
-//! The Windows package: `Egrio_<version>_x64-setup.exe`, an NSIS installer
+//! The Windows package: `egrio_<version>_x64-setup.exe`, an NSIS installer
 //! (`desktop/egrio/windows/installer.nsi`) that installs the app, the
 //! privileged service, the Windows App SDK bootstrapper and Wintun for all
 //! users under Program Files, installs the Windows App Runtime when it is
@@ -76,7 +76,7 @@ pub fn package(options: Options) -> Result<(), String> {
     let bundle = release.join("bundle").join("nsis");
     std::fs::create_dir_all(&bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
     let version = env!("CARGO_PKG_VERSION");
-    let setup = bundle.join(format!("Egrio_{version}_x64-setup.exe"));
+    let setup = bundle.join(format!("egrio_{version}_x64-setup.exe"));
     let artwork = bundle.join("artwork");
     super::icons::installer_artwork(&artwork)?;
     // NSIS's File finds nothing on a path with forward slashes.

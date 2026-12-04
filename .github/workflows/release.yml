@@ -73,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/bundle/dmg/Egrio_${{ needs.version.outputs.version }}_${{ matrix.arch }}.dmg
+          path: target/${{ matrix.target }}/release/bundle/dmg/egrio_${{ needs.version.outputs.version }}_${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   windows:
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
-          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/Egrio_${{ needs.version.outputs.version }}_x64-setup.exe
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/egrio_${{ needs.version.outputs.version }}_x64-setup.exe
           if-no-files-found: error
 
   linux:
@@ -136,9 +136,9 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           files=(
-            "Egrio_${VERSION}_aarch64.dmg"
-            "Egrio_${VERSION}_x64.dmg"
-            "Egrio_${VERSION}_x64-setup.exe"
+            "egrio_${VERSION}_aarch64.dmg"
+            "egrio_${VERSION}_x64.dmg"
+            "egrio_${VERSION}_x64-setup.exe"
             "egrio_${VERSION}_amd64.deb"
             "egrio_${VERSION}_arm64.deb"
           )
